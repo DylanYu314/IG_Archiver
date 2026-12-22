@@ -1,0 +1,14 @@
+# Local manifests, archives & downloaded media
+*_manifest*.json
+*_ytdlp_archive.txt
+*_reels_done.txt
+cookies.txt
+*.session
+downloads/
+
+# Python / OS / Editor
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+.vscode/

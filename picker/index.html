@@ -1,0 +1,602 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>IG Manifest Picker</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --panel: #171a21;
+      --card: #1e222b;
+      --text: #eef1f5;
+      --muted: #9aa3b2;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --green: #16a34a;
+      --warn: #f59e0b;
+      --border: #2c3240;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(23, 26, 33, 0.94);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .title {
+      font-weight: 700;
+      font-size: 16px;
+      margin-right: 8px;
+    }
+    .stats {
+      color: var(--muted);
+      font-size: 13px;
+      margin-left: auto;
+    }
+    button, .btn-label, select, input[type="search"] {
+      background: #232834;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    input[type="search"] { cursor: text; min-width: 180px; }
+    button:hover, .btn-label:hover { border-color: #4b5563; }
+    button.success { background: var(--green); border-color: var(--green); color: #fff; font-weight: 600; }
+    button.tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    #dropzone {
+      margin: 40px auto;
+      max-width: 560px;
+      padding: 48px 24px;
+      border: 2px dashed var(--border);
+      border-radius: 16px;
+      text-align: center;
+      color: var(--muted);
+      background: var(--panel);
+    }
+    #dropzone.dragover { border-color: var(--accent); color: var(--text); }
+    #grid {
+      padding: 16px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: var(--card);
+      border: 2px solid transparent;
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      transition: border-color 0.12s, opacity 0.12s;
+    }
+    .card.selected { border-color: var(--accent); }
+    .card.unselected { opacity: 0.55; }
+    .thumb-wrap {
+      position: relative;
+      aspect-ratio: 1 / 1;
+      background: #111318;
+      cursor: pointer;
+      overflow: hidden;
+    }
+    .thumb-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .check-overlay {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      width: 22px;
+      height: 22px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .badges {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .badge {
+      background: rgba(0, 0, 0, 0.72);
+      color: #fff;
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+    .badge.warn { background: rgba(217, 119, 6, 0.9); }
+    .badge.ok { background: rgba(22, 163, 74, 0.88); }
+    .meta {
+      padding: 8px 10px;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .meta .code { font-family: ui-monospace, SFMono-Regular, monospace; color: var(--text); }
+    .meta .date { color: var(--muted); font-size: 11px; }
+    #modal {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(0, 0, 0, 0.84);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    #modal.open { display: flex; }
+    .modal-box {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      max-width: 900px;
+      width: 100%;
+      max-height: 92vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .modal-head {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .modal-body {
+      padding: 14px;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      align-items: center;
+    }
+    .modal-body img, .modal-body video {
+      max-width: 100%;
+      max-height: 70vh;
+      border-radius: 8px;
+      background: #000;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="row">
+      <span class="title">IG Manifest Picker</span>
+      <label class="btn-label">
+        <span id="importText"></span>
+        <input id="fileInput" type="file" accept=".json,application/json" hidden />
+      </label>
+      <button id="exportBtn" class="success" disabled></button>
+      <span id="stats" class="stats"></span>
+      <button id="langBtn" type="button"></button>
+    </div>
+    <div class="row" id="controls" style="display:none">
+      <button class="tab active" data-tab="all" id="tabAll"></button>
+      <button class="tab" data-tab="post">Posts</button>
+      <button class="tab" data-tab="reel">Reels</button>
+      <button class="tab" data-tab="tagged">Tagged</button>
+      <button class="tab" data-tab="story">Stories</button>
+      <select id="typeFilter">
+        <option value="all"></option>
+        <option value="image"></option>
+        <option value="video"></option>
+        <option value="carousel"></option>
+        <option value="missing"></option>
+      </select>
+      <input id="searchInput" type="search" />
+      <button id="selectVisibleBtn"></button>
+      <button id="invertVisibleBtn"></button>
+      <button id="clearVisibleBtn"></button>
+    </div>
+  </header>
+
+  <div id="dropzone">
+    <p id="dropTitle" style="font-size:16px;color:var(--text);margin:0 0 8px"></p>
+    <p id="dropSub" style="margin:0;font-size:13px"></p>
+  </div>
+
+  <main id="grid"></main>
+
+  <div id="modal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <span id="modalTitle" style="font-weight:600"></span>
+        <div class="row">
+          <a id="modalLink" target="_blank" rel="noreferrer" style="color:#60a5fa;font-size:13px"></a>
+          <button id="modalClose"></button>
+        </div>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script>
+    const LANG_KEY = 'ig_picker_lang_v1';
+    const I18N = {
+      zh: {
+        htmlLang: 'zh-CN',
+        pageTitle: 'IG Manifest Picker — 预览与选择性下载',
+        langBtn: 'EN',
+        importBtn: '导入 Manifest JSON',
+        exportBtn: '导出已选 JSON',
+        noManifest: '尚未导入清单',
+        tabAll: '全部',
+        optAll: '所有媒体类型',
+        optImage: '仅单图',
+        optVideo: '仅视频',
+        optCarousel: '仅轮播',
+        optMissing: '缺 MP4 直链 (需 yt-dlp)',
+        searchPh: '搜索 shortcode / 用户名...',
+        selectVisible: '全选当前',
+        invertVisible: '反选当前',
+        clearVisible: '取消当前',
+        dropTitle: '将 <code>*_manifest.json</code> 拖到这里，或点击上方「导入 Manifest JSON」',
+        dropSub: '纯本地运行，不会上传任何数据。勾选完成后导出的 JSON 可直接传给 <code>python downloader/ig_download.py</code>。',
+        modalLink: '打开 IG 原帖',
+        modalClose: '关闭',
+        noDate: '无日期',
+        estSuffix: ' (估)',
+        carouselBadge: (n) => `轮播 ${n}`,
+        ytdlpBadge: '需 yt-dlp',
+        videoBadge: '视频',
+        statsText: (u, s, a, m, v) => `@${u} | 已选 ${s}/${a} 帖 (${m} 媒体) | 当前显示 ${v}`,
+        modalTitle: (c, d, n) => `${c} · ${d} · ${n} 媒体`,
+        missingNote: '此视频仅含封面图，勾选导出后交由 ig_download.py 调用 yt-dlp + ffmpeg 下载 1080p 原画。',
+        errMissingPosts: 'JSON 缺少 posts 数组',
+        errLoad: (msg) => '读取 JSON 失败：' + msg,
+      },
+      en: {
+        htmlLang: 'en',
+        pageTitle: 'IG Manifest Picker — Preview & Select',
+        langBtn: '中文',
+        importBtn: 'Import Manifest JSON',
+        exportBtn: 'Export Selected JSON',
+        noManifest: 'No manifest loaded',
+        tabAll: 'All',
+        optAll: 'All media types',
+        optImage: 'Single image only',
+        optVideo: 'Video only',
+        optCarousel: 'Carousel only',
+        optMissing: 'Missing MP4 URL (yt-dlp)',
+        searchPh: 'Search shortcode / username...',
+        selectVisible: 'Select Visible',
+        invertVisible: 'Invert Visible',
+        clearVisible: 'Clear Visible',
+        dropTitle: 'Drop <code>*_manifest.json</code> here, or click "Import Manifest JSON" above',
+        dropSub: 'Runs 100% locally — nothing is uploaded. Pass the exported JSON to <code>python downloader/ig_download.py</code>.',
+        modalLink: 'Open on Instagram',
+        modalClose: 'Close',
+        noDate: 'No date',
+        estSuffix: ' (est.)',
+        carouselBadge: (n) => `Carousel ${n}`,
+        ytdlpBadge: 'yt-dlp',
+        videoBadge: 'Video',
+        statsText: (u, s, a, m, v) => `@${u} | Selected ${s}/${a} posts (${m} media) | Showing ${v}`,
+        modalTitle: (c, d, n) => `${c} · ${d} · ${n} media`,
+        missingNote: 'Cover image only. Export and run ig_download.py to fetch 1080p HD via yt-dlp + ffmpeg.',
+        errMissingPosts: 'JSON is missing a posts array',
+        errLoad: (msg) => 'Failed to load JSON: ' + msg,
+      },
+    };
+
+    function detectLang() {
+      try {
+        const saved = localStorage.getItem(LANG_KEY);
+        if (saved === 'zh' || saved === 'en') return saved;
+      } catch (_) {}
+      return (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+    }
+
+    const state = {
+      lang: detectLang(),
+      manifest: null,
+      tab: 'all',
+      typeFilter: 'all',
+      search: '',
+    };
+
+    const $ = (s) => document.querySelector(s);
+    const getT = () => I18N[state.lang] || I18N.en;
+    const grid = $('#grid');
+    const dropzone = $('#dropzone');
+    const controls = $('#controls');
+    const statsEl = $('#stats');
+    const exportBtn = $('#exportBtn');
+
+    function applyStaticLang() {
+      const t = getT();
+      document.documentElement.lang = t.htmlLang;
+      document.title = t.pageTitle;
+      $('#langBtn').textContent = t.langBtn;
+      $('#importText').textContent = t.importBtn;
+      exportBtn.textContent = t.exportBtn;
+      $('#tabAll').textContent = t.tabAll;
+      const opts = $('#typeFilter').options;
+      opts[0].textContent = t.optAll;
+      opts[1].textContent = t.optImage;
+      opts[2].textContent = t.optVideo;
+      opts[3].textContent = t.optCarousel;
+      opts[4].textContent = t.optMissing;
+      $('#searchInput').placeholder = t.searchPh;
+      $('#selectVisibleBtn').textContent = t.selectVisible;
+      $('#invertVisibleBtn').textContent = t.invertVisible;
+      $('#clearVisibleBtn').textContent = t.clearVisible;
+      $('#dropTitle').innerHTML = t.dropTitle;
+      $('#dropSub').innerHTML = t.dropSub;
+      $('#modalLink').textContent = t.modalLink;
+      $('#modalClose').textContent = t.modalClose;
+      if (!state.manifest) statsEl.textContent = t.noManifest;
+    }
+
+    function fmtDate(ts) {
+      if (typeof ts !== 'number' || ts <= 0) return getT().noDate;
+      const d = new Date(ts * 1000);
+      return d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+    }
+
+    function isCarousel(post) {
+      return (post.media || []).length > 1;
+    }
+
+    function hasVideo(post) {
+      return (post.media || []).some((m) => m.type === 'video');
+    }
+
+    function hasMissingVideo(post) {
+      return (post.media || []).some((m) => m.missing_url);
+    }
+
+    function getVisiblePosts() {
+      if (!state.manifest) return [];
+      const q = state.search.trim().toLowerCase();
+      return state.manifest.posts.filter((p) => {
+        const sources = p.sources || ['post'];
+        if (state.tab !== 'all' && !sources.includes(state.tab)) return false;
+        if (state.typeFilter === 'image' && (isCarousel(p) || hasVideo(p))) return false;
+        if (state.typeFilter === 'video' && !hasVideo(p)) return false;
+        if (state.typeFilter === 'carousel' && !isCarousel(p)) return false;
+        if (state.typeFilter === 'missing' && !hasMissingVideo(p)) return false;
+        if (q) {
+          const hay = `${p.shortcode} ${p.owner_username || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function updateStats() {
+      const t = getT();
+      if (!state.manifest) {
+        statsEl.textContent = t.noManifest;
+        return;
+      }
+      const all = state.manifest.posts;
+      const sel = all.filter((p) => p.selected !== false);
+      const mediaTotal = sel.reduce((s, p) => s + (p.media || []).length, 0);
+      const vis = getVisiblePosts();
+      statsEl.textContent = t.statsText(state.manifest.username, sel.length, all.length, mediaTotal, vis.length);
+      exportBtn.disabled = sel.length === 0;
+    }
+
+    function renderGrid() {
+      grid.innerHTML = '';
+      if (!state.manifest) {
+        updateStats();
+        return;
+      }
+      const t = getT();
+      const posts = getVisiblePosts();
+      const frag = document.createDocumentFragment();
+
+      for (const p of posts) {
+        const m0 = (p.media || [])[0] || {};
+        const thumb = m0.thumbnail_url || m0.url || '';
+        const selected = p.selected !== false;
+
+        const card = document.createElement('div');
+        card.className = `card ${selected ? 'selected' : 'unselected'}`;
+
+        const wrap = document.createElement('div');
+        wrap.className = 'thumb-wrap';
+        wrap.onclick = (e) => {
+          if (e.target.tagName === 'INPUT') return;
+          openModal(p);
+        };
+
+        const img = document.createElement('img');
+        img.loading = 'lazy';
+        img.referrerPolicy = 'no-referrer';
+        img.src = thumb;
+        img.alt = p.shortcode;
+        wrap.appendChild(img);
+
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'check-overlay';
+        cb.checked = selected;
+        cb.onchange = () => {
+          p.selected = cb.checked;
+          card.className = `card ${cb.checked ? 'selected' : 'unselected'}`;
+          updateStats();
+        };
+        wrap.appendChild(cb);
+
+        const badges = document.createElement('div');
+        badges.className = 'badges';
+        if (isCarousel(p)) {
+          const b = document.createElement('span');
+          b.className = 'badge';
+          b.textContent = t.carouselBadge(p.media.length);
+          badges.appendChild(b);
+        }
+        if (hasMissingVideo(p)) {
+          const b = document.createElement('span');
+          b.className = 'badge warn';
+          b.textContent = t.ytdlpBadge;
+          badges.appendChild(b);
+        } else if (hasVideo(p)) {
+          const b = document.createElement('span');
+          b.className = 'badge ok';
+          b.textContent = m0.quality_tier || (m0.source === 'embed' ? '720p' : t.videoBadge);
+          badges.appendChild(b);
+        }
+        wrap.appendChild(badges);
+
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        meta.innerHTML = `
+          <span class="code">${p.shortcode}</span>
+          <span class="date">${fmtDate(p.taken_at)}${p.taken_at_source === 'pk_estimated' ? t.estSuffix : ''}</span>
+        `;
+
+        card.append(wrap, meta);
+        frag.appendChild(card);
+      }
+
+      grid.appendChild(frag);
+      updateStats();
+    }
+
+    function openModal(post) {
+      const t = getT();
+      const kind = (post.sources || []).includes('reel') ? 'reel' : 'p';
+      $('#modalTitle').textContent = t.modalTitle(post.shortcode, fmtDate(post.taken_at), (post.media || []).length);
+      $('#modalLink').href = `https://www.instagram.com/${kind}/${post.shortcode}/`;
+      const body = $('#modalBody');
+      body.innerHTML = '';
+
+      for (const m of post.media || []) {
+        if (m.type === 'video' && !m.missing_url) {
+          const v = document.createElement('video');
+          v.src = m.url;
+          v.controls = true;
+          v.preload = 'metadata';
+          if (m.thumbnail_url) v.poster = m.thumbnail_url;
+          body.appendChild(v);
+        } else {
+          const img = document.createElement('img');
+          img.referrerPolicy = 'no-referrer';
+          img.src = m.url || m.thumbnail_url || '';
+          body.appendChild(img);
+          if (m.missing_url) {
+            const note = document.createElement('div');
+            note.style.cssText = 'color:#fbbf24;font-size:13px;';
+            note.textContent = t.missingNote;
+            body.appendChild(note);
+          }
+        }
+      }
+      $('#modal').classList.add('open');
+    }
+
+    function loadJsonFile(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const t = getT();
+        try {
+          const data = JSON.parse(String(reader.result || ''));
+          if (!Array.isArray(data.posts)) throw new Error(t.errMissingPosts);
+          for (const p of data.posts) {
+            if (typeof p.selected !== 'boolean') p.selected = true;
+          }
+          state.manifest = data;
+          dropzone.style.display = 'none';
+          controls.style.display = 'flex';
+          renderGrid();
+        } catch (err) {
+          alert(t.errLoad(err.message));
+        }
+      };
+      reader.readAsText(file, 'utf-8');
+    }
+
+    function exportSelected() {
+      if (!state.manifest) return;
+      const out = {
+        ...state.manifest,
+        exported_at: new Date().toISOString(),
+        selected_count: state.manifest.posts.filter((p) => p.selected !== false).length,
+      };
+      const blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${state.manifest.username}_selected_manifest.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }
+
+    $('#langBtn').onclick = () => {
+      state.lang = state.lang === 'zh' ? 'en' : 'zh';
+      try {
+        localStorage.setItem(LANG_KEY, state.lang);
+      } catch (_) {}
+      applyStaticLang();
+      renderGrid();
+    };
+    $('#fileInput').onchange = (e) => loadJsonFile(e.target.files?.[0]);
+    $('#exportBtn').onclick = exportSelected;
+    $('#modalClose').onclick = () => $('#modal').classList.remove('open');
+    $('#modal').onclick = (e) => { if (e.target.id === 'modal') $('#modal').classList.remove('open'); };
+    $('#typeFilter').onchange = (e) => { state.typeFilter = e.target.value; renderGrid(); };
+    $('#searchInput').oninput = (e) => { state.search = e.target.value; renderGrid(); };
+
+    document.querySelectorAll('button.tab').forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll('button.tab').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.tab = btn.dataset.tab;
+        renderGrid();
+      };
+    });
+
+    $('#selectVisibleBtn').onclick = () => { getVisiblePosts().forEach((p) => { p.selected = true; }); renderGrid(); };
+    $('#clearVisibleBtn').onclick = () => { getVisiblePosts().forEach((p) => { p.selected = false; }); renderGrid(); };
+    $('#invertVisibleBtn').onclick = () => { getVisiblePosts().forEach((p) => { p.selected = !(p.selected !== false); }); renderGrid(); };
+
+    ['dragenter', 'dragover'].forEach((ev) => {
+      dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.add('dragover'); });
+    });
+    ['dragleave', 'drop'].forEach((ev) => {
+      dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.remove('dragover'); });
+    });
+    dropzone.addEventListener('drop', (e) => loadJsonFile(e.dataTransfer?.files?.[0]));
+
+    applyStaticLang();
+  </script>
+</body>
+</html>
