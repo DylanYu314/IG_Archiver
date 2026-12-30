@@ -57,20 +57,24 @@ if %MISSING_FFMPEG%==1 (
 
 echo.
 echo ==================================================
-echo   [1] Open Visual Picker ^(picker/index.html^)
-echo   [2] Open Terminal in downloader/ folder
-echo   [3] Both
+echo   [1] Start Local Control Hub ^(Recommended - M2^)
+echo   [2] Open Offline Picker ^(picker/index.html^)
+echo   [3] Open Terminal in downloader/ folder
 echo   [0] Exit
 echo ==================================================
 set /p "CHOICE=Choose an option (default 1): "
 if "%CHOICE%"=="" set "CHOICE=1"
 
 if "%CHOICE%"=="1" (
-    start "" "%ROOT_DIR%picker\index.html"
+    if %MISSING_PY%==1 (
+        echo [ERROR] Python is required to run Local Control Hub.
+        pause
+    ) else (
+        python "%ROOT_DIR%downloader\serve.py"
+    )
 ) else if "%CHOICE%"=="2" (
-    start powershell -NoExit -Command "Set-Location '%ROOT_DIR%downloader'; Write-Host 'Run: python ig_download.py <path_to_manifest.json>' -ForegroundColor Cyan"
-) else if "%CHOICE%"=="3" (
     start "" "%ROOT_DIR%picker\index.html"
+) else if "%CHOICE%"=="3" (
     start powershell -NoExit -Command "Set-Location '%ROOT_DIR%downloader'; Write-Host 'Run: python ig_download.py <path_to_manifest.json>' -ForegroundColor Cyan"
 )
 

@@ -1,18 +1,22 @@
 // ==UserScript==
 // @name         Instagram Profile Manifest Archiver
 // @namespace    local.ig.archiver
-// @version      2.7.1
-// @description  IndexedDB persistence + 429 backoff/circuit-breaker + zero-request pk timestamp estimation + Embed MP4 extraction + bilingual EN/ZH UI (schema v2)
+// @version      2.8.0
+// @description  IndexedDB persistence + 429 backoff/circuit-breaker + zero-request pk timestamp estimation + Embed MP4 extraction + Local Control Hub bridge + bilingual EN/ZH UI (schema v2)
 // @match        https://www.instagram.com/*
 // @downloadURL  https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js
 // @updateURL    https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js
 // @run-at       document-start
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
+// @connect      127.0.0.1
+// @connect      localhost
 // ==/UserScript==
 
 (function () {
   'use strict';
-
+  const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  const HUB_API_URL = 'http://127.0.0.1:18765/api/manifest';
   const PAGE_DELAY_MIN = 550;
   const PAGE_DELAY_MAX = 1200;
   const DETAIL_DELAY_MIN = 2500;
@@ -77,6 +81,10 @@
       btnExport: '导出 JSON',
       btnImport: '导入 JSON',
       btnClear: '清空当前',
+      btnSendHub: '发送到总控台',
+      sendingHub: '正在发送到本地总控台...',
+      sentHub: (n) => `已发送 ${n} 条到本地总控台`,
+      hubOffline: '本地总控台未启动，请先运行 start.bat / start.sh（或直接导出 JSON）',
     },
     en: {
       toggleLangTitle: 'Switch to Chinese (切换中文)',
@@ -128,6 +136,10 @@
       btnExport: 'Export JSON',
       btnImport: 'Import JSON',
       btnClear: 'Clear',
+      btnSendHub: 'Send to Hub',
+      sendingHub: 'Sending to Local Control Hub...',
+      sentHub: (n) => `Sent ${n} items to Local Control Hub`,
+      hubOffline: 'Local Hub not running — launch start.bat / start.sh first (or use Export JSON)',
     },
   };
 
@@ -1057,8 +1069,8 @@
   }
 
   // ---- Hook native fetch / XHR ----
-  const origFetch = window.fetch;
-  window.fetch = function (...args) {
+  const origFetch = pageWin.fetch;
+  pageWin.fetch = function (...args) {
     let url = '';
     let headersObj = {};
     let bodyStr = '';
@@ -1092,22 +1104,22 @@
     return promise;
   };
 
-  const origOpen = window.XMLHttpRequest.prototype.open;
-  const origSetHeader = window.XMLHttpRequest.prototype.setRequestHeader;
-  const origSend = window.XMLHttpRequest.prototype.send;
-  window.XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+  const origOpen = pageWin.XMLHttpRequest.prototype.open;
+  const origSetHeader = pageWin.XMLHttpRequest.prototype.setRequestHeader;
+  const origSend = pageWin.XMLHttpRequest.prototype.send;
+  pageWin.XMLHttpRequest.prototype.open = function (method, url, ...rest) {
     this._igaUrl = typeof url === 'string' ? url : url?.href || '';
     this._igaHeaders = {};
     return origOpen.call(this, method, url, ...rest);
   };
-  window.XMLHttpRequest.prototype.setRequestHeader = function (k, v) {
+  pageWin.XMLHttpRequest.prototype.setRequestHeader = function (k, v) {
     try {
       const kl = String(k).toLowerCase();
       if (CAPTURE_HEADER_ALLOW.has(kl)) this._igaHeaders[kl] = String(v);
     } catch (_) {}
     return origSetHeader.call(this, k, v);
   };
-  window.XMLHttpRequest.prototype.send = function (body, ...rest) {
+  pageWin.XMLHttpRequest.prototype.send = function (body, ...rest) {
     const u = this._igaUrl || '';
     if (isGraphqlUrl(u)) {
       const bodyStr = bodyToQueryString(body);
@@ -1132,7 +1144,7 @@
 
     let attempt = 0;
     while (!state.stopFlag) {
-      const resp = await origFetch.call(window, url, { credentials: 'include', ...options });
+      const resp = await origFetch.call(pageWin, url, { credentials: 'include', ...options });
       if (resp.status === 429 || resp.status === 401) {
         attempt++;
         const waitMs = computeBackoffMs(attempt, resp);
@@ -1482,7 +1494,7 @@
     return merged;
   }
 
-  function exportManifest() {
+  function buildManifestPayload() {
     const username = state.username || getUsernameFromPath() || 'instagram_user';
     const merged = mergeBuckets();
     const postsArr = Array.from(merged.values()).sort((a, b) => (b.taken_at || 0) - (a.taken_at || 0));
@@ -1512,7 +1524,11 @@
       media_count: postsArr.reduce((s, p) => s + p.media.length, 0),
       posts: postsArr,
     };
+    return { username, payload, postsArr, missingVideos, embedUnavailable };
+  }
 
+  function exportManifest() {
+    const { username, payload, postsArr, missingVideos, embedUnavailable } = buildManifestPayload();
     const t = getT();
     setStatus(missingVideos > 0 ? t.exportedMissing(missingVideos, embedUnavailable) : t.exported(postsArr.length));
     updateUI();
@@ -1525,6 +1541,54 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+
+  function sendToHub() {
+    const { payload, postsArr } = buildManifestPayload();
+    const t = getT();
+    setStatus(t.sendingHub);
+    updateUI();
+
+    const onSuccess = (respText) => {
+      try {
+        const res = JSON.parse(respText);
+        if (res.ok && res.hub_url) {
+          setStatus(t.sentHub(postsArr.length));
+          updateUI();
+          window.open(res.hub_url, 'ig_archiver_hub');
+          return;
+        }
+      } catch (_) {}
+      setStatus(t.hubOffline);
+      updateUI();
+    };
+
+    const onError = () => {
+      setStatus(t.hubOffline);
+      updateUI();
+    };
+
+    if (typeof GM_xmlhttpRequest === 'function') {
+      GM_xmlhttpRequest({
+        method: 'POST',
+        url: HUB_API_URL,
+        headers: { 'Content-Type': 'application/json' },
+        data: JSON.stringify(payload),
+        timeout: 4000,
+        onload: (r) => (r.status >= 200 && r.status < 300 ? onSuccess(r.responseText) : onError()),
+        onerror: onError,
+        ontimeout: onError,
+      });
+    } else {
+      origFetch
+        .call(pageWin, HUB_API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        })
+        .then((r) => (r.ok ? r.text().then(onSuccess) : onError()))
+        .catch(onError);
+    }
   }
 
   function importManifestFile(file) {
@@ -1565,6 +1629,7 @@
   let tplEl = null;
   let statusEl = null;
   let runBtn = null;
+  let hubBtn = null;
   let exportBtn = null;
   let importBtn = null;
   let clearBtn = null;
@@ -1701,10 +1766,14 @@
       }
     };
 
+    hubBtn = document.createElement('button');
+    hubBtn.style.cssText = 'flex:1.1;padding:5px 8px;border:none;border-radius:6px;background:#7c3aed;color:#fff;cursor:pointer;font-weight:600;';
+    hubBtn.onclick = sendToHub;
+
     exportBtn = document.createElement('button');
     exportBtn.style.cssText = 'flex:1;padding:5px 8px;border:none;border-radius:6px;background:#2e7d32;color:#fff;cursor:pointer;font-weight:600;';
     exportBtn.onclick = exportManifest;
-    btnRow1.append(runBtn, exportBtn);
+    btnRow1.append(runBtn, hubBtn, exportBtn);
 
     const btnRow2 = document.createElement('div');
     btnRow2.style.cssText = 'display:flex;gap:6px;';
@@ -1781,6 +1850,7 @@
     if (embedLabelNode) embedLabelNode.textContent = t.embedLabel;
     if (batchLabelNode) batchLabelNode.textContent = t.batchLabel;
     if (batchInput) batchInput.title = t.batchTitle;
+    if (hubBtn) hubBtn.textContent = t.btnSendHub;
     if (exportBtn) exportBtn.textContent = t.btnExport;
     if (importBtn) importBtn.textContent = t.btnImport;
     if (clearBtn) clearBtn.textContent = t.btnClear;

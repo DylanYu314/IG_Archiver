@@ -8,7 +8,7 @@ MISSING_YTDLP=0
 MISSING_FFMPEG=0
 
 echo "=================================================="
-echo "  IG Manifest Archiver - Environment Check (M1)"
+echo "  IG Manifest Archiver - Environment Check (M2)"
 echo "=================================================="
 echo
 
@@ -50,9 +50,22 @@ if [ "$MISSING_PY" -eq 1 ] || [ "$MISSING_YTDLP" -eq 1 ] || [ "$MISSING_FFMPEG" 
   echo
 fi
 
-read -r -p "Open Visual Picker (picker/index.html) now? [Y/n] " REPLY
-REPLY="${REPLY:-Y}"
-if [[ "$REPLY" =~ ^[Yy]$ ]]; then
+echo "=================================================="
+echo "  [1] Start Local Control Hub (Recommended - M2)"
+echo "  [2] Open Offline Picker (picker/index.html)"
+echo "  [0] Exit"
+echo "=================================================="
+read -r -p "Choose an option [1]: " CHOICE
+CHOICE="${CHOICE:-1}"
+
+if [ "$CHOICE" = "1" ]; then
+  if [ "$MISSING_PY" -eq 1 ]; then
+    echo "[ERROR] Python 3 is required to run Local Control Hub."
+    exit 1
+  fi
+  PY_BIN="$(command -v python3 || command -v python)"
+  exec "$PY_BIN" "$ROOT_DIR/downloader/serve.py"
+elif [ "$CHOICE" = "2" ]; then
   if [ "$OS_NAME" = "Darwin" ]; then
     open "$ROOT_DIR/picker/index.html"
   elif command -v xdg-open >/dev/null 2>&1; then
@@ -61,7 +74,3 @@ if [[ "$REPLY" =~ ^[Yy]$ ]]; then
     echo "Open manually: $ROOT_DIR/picker/index.html"
   fi
 fi
-
-echo
-echo "To download a manifest:"
-echo "  cd \"$ROOT_DIR/downloader\" && python3 ig_download.py \"<path_to_manifest.json>\""

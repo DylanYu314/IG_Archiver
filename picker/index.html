@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>IG Manifest Picker</title>
+  <title>IG Manifest Hub</title>
   <style>
     :root {
       --bg: #0f1115;
@@ -14,6 +14,7 @@
       --accent: #3b82f6;
       --accent-hover: #2563eb;
       --green: #16a34a;
+      --red: #dc2626;
       --warn: #f59e0b;
       --border: #2c3240;
     }
@@ -28,13 +29,13 @@
       position: sticky;
       top: 0;
       z-index: 20;
-      background: rgba(23, 26, 33, 0.94);
+      background: rgba(23, 26, 33, 0.96);
       backdrop-filter: blur(8px);
       border-bottom: 1px solid var(--border);
-      padding: 12px 16px;
+      padding: 10px 16px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 9px;
     }
     .row {
       display: flex;
@@ -45,14 +46,57 @@
     .title {
       font-weight: 700;
       font-size: 16px;
-      margin-right: 8px;
+      margin-right: 4px;
     }
     .stats {
       color: var(--muted);
       font-size: 13px;
       margin-left: auto;
     }
-    button, .btn-label, select, input[type="search"] {
+    .steps {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      font-size: 12px;
+      color: var(--muted);
+      background: #12151c;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 6px 10px;
+    }
+    .step {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .step.active {
+      background: rgba(59, 130, 246, 0.18);
+      color: #93c5fd;
+      font-weight: 600;
+    }
+    .step.done {
+      color: #4ade80;
+    }
+    .env-pills {
+      margin-left: auto;
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #1b202b;
+      color: var(--muted);
+    }
+    .pill.ok { border-color: rgba(22,163,74,0.5); color: #86efac; }
+    .pill.warn { border-color: rgba(245,158,11,0.5); color: #fcd34d; }
+    button, .btn-label, select, input[type="search"], input[type="number"] {
       background: #232834;
       color: var(--text);
       border: 1px solid var(--border);
@@ -61,15 +105,72 @@
       font-size: 13px;
       cursor: pointer;
     }
-    input[type="search"] { cursor: text; min-width: 180px; }
+    input[type="search"] { cursor: text; min-width: 170px; }
+    input[type="number"] { cursor: text; width: 64px; padding: 5px 6px; }
     button:hover, .btn-label:hover { border-color: #4b5563; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    button.primary:hover { background: var(--accent-hover); }
     button.success { background: var(--green); border-color: var(--green); color: #fff; font-weight: 600; }
+    button.danger { background: var(--red); border-color: var(--red); color: #fff; font-weight: 600; }
     button.tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* Local Download Panel */
+    #downloadPanel {
+      display: none;
+      margin: 12px 16px 0;
+      padding: 12px 14px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      flex-direction: column;
+      gap: 10px;
+    }
+    #downloadPanel.visible { display: flex; }
+    .opt-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 13px;
+      background: #1d212b;
+      border: 1px solid var(--border);
+      padding: 4px 9px;
+      border-radius: 8px;
+      user-select: none;
+    }
+    .tip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #2f3646;
+      color: #cbd5e1;
+      font-size: 10px;
+      font-weight: 700;
+      cursor: help;
+    }
+    #logBox {
+      display: none;
+      margin: 0;
+      padding: 10px 12px;
+      background: #0b0d11;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #d1d5db;
+      max-height: 240px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    #logBox.visible { display: block; }
+
     #dropzone {
-      margin: 40px auto;
-      max-width: 560px;
-      padding: 48px 24px;
+      margin: 36px auto;
+      max-width: 600px;
+      padding: 44px 24px;
       border: 2px dashed var(--border);
       border-radius: 16px;
       text-align: center;
@@ -193,15 +294,26 @@
 <body>
   <header>
     <div class="row">
-      <span class="title">IG Manifest Picker</span>
+      <span class="title">IG Manifest Hub</span>
       <label class="btn-label">
         <span id="importText"></span>
         <input id="fileInput" type="file" accept=".json,application/json" hidden />
       </label>
-      <button id="exportBtn" class="success" disabled></button>
+      <button id="refreshHubBtn" style="display:none"></button>
+      <button id="exportBtn" disabled></button>
       <span id="stats" class="stats"></span>
       <button id="langBtn" type="button"></button>
     </div>
+
+    <div class="steps" id="stepBar">
+      <span class="step active" id="step1"></span>
+      <span>→</span>
+      <span class="step" id="step2"></span>
+      <span>→</span>
+      <span class="step" id="step3"></span>
+      <span class="env-pills" id="envPills"></span>
+    </div>
+
     <div class="row" id="controls" style="display:none">
       <button class="tab active" data-tab="all" id="tabAll"></button>
       <button class="tab" data-tab="post">Posts</button>
@@ -221,6 +333,65 @@
       <button id="clearVisibleBtn"></button>
     </div>
   </header>
+
+  <section id="downloadPanel">
+    <div class="row">
+      <label class="opt-item">
+        <span id="lblOnly"></span>
+        <select id="optOnly">
+          <option value="all"></option>
+          <option value="direct"></option>
+          <option value="reels"></option>
+        </select>
+        <span class="tip" id="tipOnly">?</span>
+      </label>
+
+      <label class="opt-item">
+        <input type="checkbox" id="optPreferYtdlp" />
+        <span id="lblPreferYtdlp"></span>
+        <span class="tip" id="tipPreferYtdlp">?</span>
+      </label>
+
+      <label class="opt-item">
+        <input type="checkbox" id="optSplit" />
+        <span id="lblSplit"></span>
+        <span class="tip" id="tipSplit">?</span>
+      </label>
+
+      <label class="opt-item">
+        <input type="checkbox" id="optDryRun" />
+        <span id="lblDryRun"></span>
+        <span class="tip" id="tipDryRun">?</span>
+      </label>
+
+      <label class="opt-item">
+        <span id="lblReelBatch"></span>
+        <input type="number" id="optReelBatch" min="0" step="5" value="0" />
+        <span class="tip" id="tipReelBatch">?</span>
+      </label>
+
+      <label class="opt-item">
+        <span id="lblCookies"></span>
+        <select id="optCookies">
+          <option value=""></option>
+          <option value="chrome">Chrome</option>
+          <option value="edge">Edge</option>
+          <option value="firefox">Firefox</option>
+          <option value="brave">Brave</option>
+        </select>
+        <span class="tip" id="tipCookies">?</span>
+      </label>
+    </div>
+
+    <div class="row">
+      <button id="startDlBtn" class="success" disabled></button>
+      <button id="stopDlBtn" class="danger" style="display:none"></button>
+      <button id="openFolderBtn" disabled></button>
+      <span id="jobStatus" style="font-size:13px;color:var(--muted)"></span>
+    </div>
+
+    <pre id="logBox"></pre>
+  </section>
 
   <div id="dropzone">
     <p id="dropTitle" style="font-size:16px;color:var(--text);margin:0 0 8px"></p>
@@ -247,11 +418,16 @@
     const I18N = {
       zh: {
         htmlLang: 'zh-CN',
-        pageTitle: 'IG Manifest Picker — 预览与选择性下载',
+        pageTitle: 'IG Manifest Hub — 预览、勾选与本地下载',
         langBtn: 'EN',
-        importBtn: '导入 Manifest JSON',
+        importBtn: '导入 JSON',
+        refreshHub: '拉取最新抓取',
         exportBtn: '导出已选 JSON',
         noManifest: '尚未导入清单',
+        step1: '1. 在 Instagram 点「发送到总控台」或拖入 JSON',
+        step2: '2. 预览并勾选要保存的帖子',
+        step3: '3. 选好参数，点击直接下载',
+        offlinePill: '离线模式（运行 start.bat 开启一键下载）',
         tabAll: '全部',
         optAll: '所有媒体类型',
         optImage: '仅单图',
@@ -262,8 +438,33 @@
         selectVisible: '全选当前',
         invertVisible: '反选当前',
         clearVisible: '取消当前',
-        dropTitle: '将 <code>*_manifest.json</code> 拖到这里，或点击上方「导入 Manifest JSON」',
-        dropSub: '纯本地运行，不会上传任何数据。勾选完成后导出的 JSON 可直接传给 <code>python downloader/ig_download.py</code>。',
+        lblOnly: '范围:',
+        onlyAll: '全部（直链 + Reels）',
+        onlyDirect: '仅直链图片/MP4',
+        onlyReels: '仅 yt-dlp Reels',
+        tipOnly: '选择同时下载图片与缺失视频，或只跑其中一个阶段。',
+        lblPreferYtdlp: '1080p 原画 (yt-dlp)',
+        tipPreferYtdlp: '把 720p Embed 视频改走 yt-dlp + ffmpeg 合并下载 1080p 高清版。',
+        lblSplit: '按类型分目录',
+        tipSplit: '在账号目录下分出 reels / tagged / stories 子文件夹。',
+        lblDryRun: '仅体检 (Dry Run)',
+        tipDryRun: '只检查待下载数量和即将过期的链接，不实际下载文件。',
+        lblReelBatch: 'Reels 分批:',
+        tipReelBatch: '0 = 全部跑完；>0 = 每次最多用 yt-dlp 下 N 条，降低 429 风险。',
+        lblCookies: 'Cookies:',
+        cookiesNone: '不使用',
+        tipCookies: '遇到登录墙或私密 Reels 时，可借用浏览器登录态（Windows 下 Chrome 需先关闭）。',
+        startDl: '开始本地下载',
+        stopDl: '停止下载',
+        openFolder: '打开下载目录',
+        jobRunning: '正在下载中...',
+        jobDone: '下载完成！',
+        jobStopped: '已停止下载（已下文件会自动保留）。',
+        jobErr: (rc) => `任务结束（退出码 ${rc}），请查看下方日志。`,
+        dropTitleHub: '在 Instagram 油猴面板点「发送到总控台」，或将 <code>*_manifest.json</code> 拖到这里',
+        dropSubHub: '已连接本地总控台：勾选完成后可直接点「开始本地下载」，无需打开终端。',
+        dropTitleOffline: '将 <code>*_manifest.json</code> 拖到这里，或点击上方「导入 JSON」',
+        dropSubOffline: '当前为离线模式。运行 <code>start.bat</code> / <code>start.sh</code> 可启用网页内直接下载。',
         modalLink: '打开 IG 原帖',
         modalClose: '关闭',
         noDate: '无日期',
@@ -273,17 +474,23 @@
         videoBadge: '视频',
         statsText: (u, s, a, m, v) => `@${u} | 已选 ${s}/${a} 帖 (${m} 媒体) | 当前显示 ${v}`,
         modalTitle: (c, d, n) => `${c} · ${d} · ${n} 媒体`,
-        missingNote: '此视频仅含封面图，勾选导出后交由 ig_download.py 调用 yt-dlp + ffmpeg 下载 1080p 原画。',
+        missingNote: '此视频仅含封面图，点击下载后将由 yt-dlp + ffmpeg 获取 1080p 原画。',
         errMissingPosts: 'JSON 缺少 posts 数组',
         errLoad: (msg) => '读取 JSON 失败：' + msg,
+        noHubManifest: '本地总控台暂时还没有收到油猴推送的清单。',
       },
       en: {
         htmlLang: 'en',
-        pageTitle: 'IG Manifest Picker — Preview & Select',
+        pageTitle: 'IG Manifest Hub — Pick & Download Locally',
         langBtn: '中文',
-        importBtn: 'Import Manifest JSON',
+        importBtn: 'Import JSON',
+        refreshHub: 'Load Latest from Hub',
         exportBtn: 'Export Selected JSON',
         noManifest: 'No manifest loaded',
+        step1: '1. Click "Send to Hub" on Instagram (or drop JSON)',
+        step2: '2. Preview & select items',
+        step3: '3. Configure options & download',
+        offlinePill: 'Offline mode (run start.bat / start.sh for built-in downloads)',
         tabAll: 'All',
         optAll: 'All media types',
         optImage: 'Single image only',
@@ -294,8 +501,33 @@
         selectVisible: 'Select Visible',
         invertVisible: 'Invert Visible',
         clearVisible: 'Clear Visible',
-        dropTitle: 'Drop <code>*_manifest.json</code> here, or click "Import Manifest JSON" above',
-        dropSub: 'Runs 100% locally — nothing is uploaded. Pass the exported JSON to <code>python downloader/ig_download.py</code>.',
+        lblOnly: 'Stage:',
+        onlyAll: 'All (Direct + Reels)',
+        onlyDirect: 'Direct CDN only',
+        onlyReels: 'yt-dlp Reels only',
+        tipOnly: 'Run both CDN direct downloads and yt-dlp Reels, or just one stage.',
+        lblPreferYtdlp: '1080p HD (yt-dlp)',
+        tipPreferYtdlp: 'Upgrade 720p Embed video URLs to 1080p DASH via yt-dlp + ffmpeg.',
+        lblSplit: 'Split folders',
+        tipSplit: 'Sort media into reels / tagged / stories subfolders.',
+        lblDryRun: 'Dry run',
+        tipDryRun: 'Preview pending counts and expiring URLs without downloading.',
+        lblReelBatch: 'Reel batch:',
+        tipReelBatch: '0 = all; >0 = cap yt-dlp items per run to stay safe from 429 limits.',
+        lblCookies: 'Cookies:',
+        cookiesNone: 'None',
+        tipCookies: 'Use browser cookies for login-gated Reels (close Chrome on Windows first).',
+        startDl: 'Start Download',
+        stopDl: 'Stop',
+        openFolder: 'Open Folder',
+        jobRunning: 'Downloading...',
+        jobDone: 'Download complete!',
+        jobStopped: 'Stopped (already downloaded files are kept).',
+        jobErr: (rc) => `Finished with exit code ${rc}. Check logs below.`,
+        dropTitleHub: 'Click "Send to Hub" on Instagram, or drop <code>*_manifest.json</code> here',
+        dropSubHub: 'Connected to Local Control Hub: pick items and download directly — no terminal needed.',
+        dropTitleOffline: 'Drop <code>*_manifest.json</code> here, or click "Import JSON" above',
+        dropSubOffline: 'Running in offline mode. Launch <code>start.bat</code> / <code>start.sh</code> to enable direct downloads.',
         modalLink: 'Open on Instagram',
         modalClose: 'Close',
         noDate: 'No date',
@@ -305,9 +537,10 @@
         videoBadge: 'Video',
         statsText: (u, s, a, m, v) => `@${u} | Selected ${s}/${a} posts (${m} media) | Showing ${v}`,
         modalTitle: (c, d, n) => `${c} · ${d} · ${n} media`,
-        missingNote: 'Cover image only. Export and run ig_download.py to fetch 1080p HD via yt-dlp + ffmpeg.',
+        missingNote: 'Cover image only. Downloading will fetch 1080p HD via yt-dlp + ffmpeg.',
         errMissingPosts: 'JSON is missing a posts array',
         errLoad: (msg) => 'Failed to load JSON: ' + msg,
+        noHubManifest: 'No manifest pushed from the userscript yet.',
       },
     };
 
@@ -321,10 +554,16 @@
 
     const state = {
       lang: detectLang(),
+      hubMode: false,
+      env: null,
       manifest: null,
       tab: 'all',
       typeFilter: 'all',
       search: '',
+      jobId: null,
+      jobRunning: false,
+      logOffset: 0,
+      pollTimer: null,
     };
 
     const $ = (s) => document.querySelector(s);
@@ -334,6 +573,44 @@
     const controls = $('#controls');
     const statsEl = $('#stats');
     const exportBtn = $('#exportBtn');
+    const downloadPanel = $('#downloadPanel');
+    const logBox = $('#logBox');
+
+    function updateSteps() {
+      const s1 = $('#step1'), s2 = $('#step2'), s3 = $('#step3');
+      s1.className = 'step'; s2.className = 'step'; s3.className = 'step';
+      if (!state.manifest) {
+        s1.classList.add('active');
+      } else if (state.jobRunning || state.jobId) {
+        s1.classList.add('done'); s2.classList.add('done'); s3.classList.add('active');
+      } else {
+        s1.classList.add('done'); s2.classList.add('active');
+      }
+    }
+
+    function renderEnvPills() {
+      const box = $('#envPills');
+      box.innerHTML = '';
+      if (!state.hubMode) {
+        const p = document.createElement('span');
+        p.className = 'pill warn';
+        p.textContent = getT().offlinePill;
+        box.appendChild(p);
+        return;
+      }
+      const env = state.env || {};
+      const items = [
+        [`Python ${env.python || '✓'}`, true],
+        [`yt-dlp ${env.ytdlp ? '✓' : '✗'}`, !!env.ytdlp],
+        [`ffmpeg ${env.ffmpeg ? '✓' : '✗'}`, !!env.ffmpeg],
+      ];
+      for (const [label, ok] of items) {
+        const p = document.createElement('span');
+        p.className = `pill ${ok ? 'ok' : 'warn'}`;
+        p.textContent = label;
+        box.appendChild(p);
+      }
+    }
 
     function applyStaticLang() {
       const t = getT();
@@ -341,23 +618,54 @@
       document.title = t.pageTitle;
       $('#langBtn').textContent = t.langBtn;
       $('#importText').textContent = t.importBtn;
+      $('#refreshHubBtn').textContent = t.refreshHub;
       exportBtn.textContent = t.exportBtn;
+      $('#step1').textContent = t.step1;
+      $('#step2').textContent = t.step2;
+      $('#step3').textContent = t.step3;
       $('#tabAll').textContent = t.tabAll;
+
       const opts = $('#typeFilter').options;
       opts[0].textContent = t.optAll;
       opts[1].textContent = t.optImage;
       opts[2].textContent = t.optVideo;
       opts[3].textContent = t.optCarousel;
       opts[4].textContent = t.optMissing;
+
       $('#searchInput').placeholder = t.searchPh;
       $('#selectVisibleBtn').textContent = t.selectVisible;
       $('#invertVisibleBtn').textContent = t.invertVisible;
       $('#clearVisibleBtn').textContent = t.clearVisible;
-      $('#dropTitle').innerHTML = t.dropTitle;
-      $('#dropSub').innerHTML = t.dropSub;
+
+      $('#lblOnly').textContent = t.lblOnly;
+      const onlyOpts = $('#optOnly').options;
+      onlyOpts[0].textContent = t.onlyAll;
+      onlyOpts[1].textContent = t.onlyDirect;
+      onlyOpts[2].textContent = t.onlyReels;
+      $('#tipOnly').title = t.tipOnly;
+
+      $('#lblPreferYtdlp').textContent = t.lblPreferYtdlp;
+      $('#tipPreferYtdlp').title = t.tipPreferYtdlp;
+      $('#lblSplit').textContent = t.lblSplit;
+      $('#tipSplit').title = t.tipSplit;
+      $('#lblDryRun').textContent = t.lblDryRun;
+      $('#tipDryRun').title = t.tipDryRun;
+      $('#lblReelBatch').textContent = t.lblReelBatch;
+      $('#tipReelBatch').title = t.tipReelBatch;
+      $('#lblCookies').textContent = t.lblCookies;
+      $('#optCookies').options[0].textContent = t.cookiesNone;
+      $('#tipCookies').title = t.tipCookies;
+
+      $('#startDlBtn').textContent = t.startDl;
+      $('#stopDlBtn').textContent = t.stopDl;
+      $('#openFolderBtn').textContent = t.openFolder;
+
+      $('#dropTitle').innerHTML = state.hubMode ? t.dropTitleHub : t.dropTitleOffline;
+      $('#dropSub').innerHTML = state.hubMode ? t.dropSubHub : t.dropSubOffline;
       $('#modalLink').textContent = t.modalLink;
       $('#modalClose').textContent = t.modalClose;
       if (!state.manifest) statsEl.textContent = t.noManifest;
+      renderEnvPills();
     }
 
     function fmtDate(ts) {
@@ -366,17 +674,9 @@
       return d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
     }
 
-    function isCarousel(post) {
-      return (post.media || []).length > 1;
-    }
-
-    function hasVideo(post) {
-      return (post.media || []).some((m) => m.type === 'video');
-    }
-
-    function hasMissingVideo(post) {
-      return (post.media || []).some((m) => m.missing_url);
-    }
+    const isCarousel = (p) => (p.media || []).length > 1;
+    const hasVideo = (p) => (p.media || []).some((m) => m.type === 'video');
+    const hasMissingVideo = (p) => (p.media || []).some((m) => m.missing_url);
 
     function getVisiblePosts() {
       if (!state.manifest) return [];
@@ -400,6 +700,8 @@
       const t = getT();
       if (!state.manifest) {
         statsEl.textContent = t.noManifest;
+        $('#startDlBtn').disabled = true;
+        $('#openFolderBtn').disabled = true;
         return;
       }
       const all = state.manifest.posts;
@@ -408,6 +710,21 @@
       const vis = getVisiblePosts();
       statsEl.textContent = t.statsText(state.manifest.username, sel.length, all.length, mediaTotal, vis.length);
       exportBtn.disabled = sel.length === 0;
+      $('#startDlBtn').disabled = !state.hubMode || sel.length === 0 || state.jobRunning;
+      $('#openFolderBtn').disabled = !state.hubMode || !state.manifest.username;
+    }
+
+    function loadManifestObject(data) {
+      if (!data || !Array.isArray(data.posts)) throw new Error(getT().errMissingPosts);
+      for (const p of data.posts) {
+        if (typeof p.selected !== 'boolean') p.selected = true;
+      }
+      state.manifest = data;
+      dropzone.style.display = 'none';
+      controls.style.display = 'flex';
+      if (state.hubMode) downloadPanel.classList.add('visible');
+      updateSteps();
+      renderGrid();
     }
 
     function renderGrid() {
@@ -525,19 +842,10 @@
       if (!file) return;
       const reader = new FileReader();
       reader.onload = () => {
-        const t = getT();
         try {
-          const data = JSON.parse(String(reader.result || ''));
-          if (!Array.isArray(data.posts)) throw new Error(t.errMissingPosts);
-          for (const p of data.posts) {
-            if (typeof p.selected !== 'boolean') p.selected = true;
-          }
-          state.manifest = data;
-          dropzone.style.display = 'none';
-          controls.style.display = 'flex';
-          renderGrid();
+          loadManifestObject(JSON.parse(String(reader.result || '')));
         } catch (err) {
-          alert(t.errLoad(err.message));
+          alert(getT().errLoad(err.message));
         }
       };
       reader.readAsText(file, 'utf-8');
@@ -560,16 +868,144 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     }
 
+    // ---- Hub API integration ----
+    async function fetchHubManifest(id = null, silent = false) {
+      const url = id ? `/api/manifest?id=${encodeURIComponent(id)}` : '/api/manifest/latest';
+      const resp = await fetch(url);
+      if (!resp.ok) {
+        if (!silent) alert(getT().noHubManifest);
+        return false;
+      }
+      const data = await resp.json();
+      if (data.ok && data.manifest) {
+        loadManifestObject(data.manifest);
+        return true;
+      }
+      return false;
+    }
+
+    async function initHub() {
+      if (!location.protocol.startsWith('http')) return;
+      try {
+        const resp = await fetch('/api/health');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (!data.ok) return;
+        state.hubMode = true;
+        state.env = data.env;
+        $('#refreshHubBtn').style.display = 'inline-block';
+        applyStaticLang();
+
+        const qsId = new URLSearchParams(location.search).get('id');
+        if (qsId) {
+          await fetchHubManifest(qsId, true);
+        } else if (data.latest_manifest_id) {
+          await fetchHubManifest(data.latest_manifest_id, true);
+        }
+      } catch (_) {}
+    }
+
+    async function startDownload() {
+      if (!state.hubMode || !state.manifest || state.jobRunning) return;
+      const t = getT();
+      const options = {
+        only: $('#optOnly').value,
+        prefer_ytdlp_video: $('#optPreferYtdlp').checked,
+        split_folders: $('#optSplit').checked,
+        dry_run: $('#optDryRun').checked,
+        reel_batch: parseInt($('#optReelBatch').value, 10) || 0,
+        cookies_from_browser: $('#optCookies').value,
+        lang: state.lang,
+      };
+
+      logBox.textContent = '';
+      logBox.classList.add('visible');
+      state.logOffset = 0;
+      state.jobRunning = true;
+      $('#stopDlBtn').style.display = 'inline-block';
+      $('#jobStatus').textContent = t.jobRunning;
+      $('#jobStatus').style.color = '#93c5fd';
+      updateStats();
+      updateSteps();
+
+      try {
+        const resp = await fetch('/api/download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ manifest: state.manifest, options }),
+        });
+        const data = await resp.json();
+        if (!data.ok) throw new Error(data.error || 'Failed to start job');
+        state.jobId = data.job_id;
+        pollJob();
+      } catch (err) {
+        state.jobRunning = false;
+        $('#stopDlBtn').style.display = 'none';
+        $('#jobStatus').textContent = String(err.message || err);
+        $('#jobStatus').style.color = '#f87171';
+        updateStats();
+      }
+    }
+
+    async function pollJob() {
+      if (!state.jobId) return;
+      try {
+        const resp = await fetch(`/api/job/${encodeURIComponent(state.jobId)}?offset=${state.logOffset}`);
+        const data = await resp.json();
+        if (data.ok && Array.isArray(data.lines) && data.lines.length > 0) {
+          logBox.textContent += (logBox.textContent ? '\n' : '') + data.lines.join('\n');
+          logBox.scrollTop = logBox.scrollHeight;
+          state.logOffset = data.next_offset;
+        }
+        if (data.status === 'running') {
+          state.pollTimer = setTimeout(pollJob, 400);
+          return;
+        }
+        state.jobRunning = false;
+        $('#stopDlBtn').style.display = 'none';
+        const t = getT();
+        if (data.status === 'done') {
+          $('#jobStatus').textContent = t.jobDone;
+          $('#jobStatus').style.color = '#4ade80';
+        } else if (data.status === 'stopped') {
+          $('#jobStatus').textContent = t.jobStopped;
+          $('#jobStatus').style.color = '#fbbf24';
+        } else {
+          $('#jobStatus').textContent = t.jobErr(data.exit_code);
+          $('#jobStatus').style.color = '#f87171';
+        }
+        updateStats();
+      } catch (_) {
+        state.pollTimer = setTimeout(pollJob, 800);
+      }
+    }
+
+    async function stopDownload() {
+      if (!state.jobId) return;
+      await fetch(`/api/job/${encodeURIComponent(state.jobId)}/stop`, { method: 'POST' }).catch(() => {});
+    }
+
+    async function openFolder() {
+      if (!state.hubMode || !state.manifest?.username) return;
+      await fetch('/api/open-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: state.manifest.username }),
+      }).catch(() => {});
+    }
+
     $('#langBtn').onclick = () => {
       state.lang = state.lang === 'zh' ? 'en' : 'zh';
-      try {
-        localStorage.setItem(LANG_KEY, state.lang);
-      } catch (_) {}
+      try { localStorage.setItem(LANG_KEY, state.lang); } catch (_) {}
       applyStaticLang();
       renderGrid();
     };
     $('#fileInput').onchange = (e) => loadJsonFile(e.target.files?.[0]);
+    $('#refreshHubBtn').onclick = () => fetchHubManifest(null, false);
     $('#exportBtn').onclick = exportSelected;
+    $('#startDlBtn').onclick = startDownload;
+    $('#stopDlBtn').onclick = stopDownload;
+    $('#openFolderBtn').onclick = openFolder;
     $('#modalClose').onclick = () => $('#modal').classList.remove('open');
     $('#modal').onclick = (e) => { if (e.target.id === 'modal') $('#modal').classList.remove('open'); };
     $('#typeFilter').onchange = (e) => { state.typeFilter = e.target.value; renderGrid(); };
@@ -597,6 +1033,8 @@
     dropzone.addEventListener('drop', (e) => loadJsonFile(e.dataTransfer?.files?.[0]));
 
     applyStaticLang();
+    updateSteps();
+    initHub();
   </script>
 </body>
 </html>
