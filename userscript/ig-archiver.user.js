@@ -1,9 +1,11 @@
 // ==UserScript==
 // @name         Instagram Profile Manifest Archiver
 // @namespace    local.ig.archiver
-// @version      2.7.0
+// @version      2.7.1
 // @description  IndexedDB persistence + 429 backoff/circuit-breaker + zero-request pk timestamp estimation + Embed MP4 extraction + bilingual EN/ZH UI (schema v2)
 // @match        https://www.instagram.com/*
+// @downloadURL  https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js
+// @updateURL    https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
