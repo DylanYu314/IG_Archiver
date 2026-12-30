@@ -50,7 +50,7 @@ Instead of sending links to a third-party website (which can't access private/fo
    * *If you skip this step, the script will never run on Instagram.*
 
 ### Step 2: Add the Userscript
-[![Install Userscript](https://img.shields.io/badge/Tampermonkey-One--Click%20Install-00485B?style=for-the-badge&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/<USER>/<REPO>/main/userscript/ig-archiver.user.js)
+[![Install Userscript](https://img.shields.io/badge/Tampermonkey-One--Click%20Install-00485B?style=for-the-badge&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js)
 1. In this repo, open **`userscript/ig-archiver.user.js`**.
 2. Click **Raw** (top-right of the file view), press `Ctrl+A` → `Ctrl+C` (`Cmd+A` → `Cmd+C` on macOS) to copy everything.
 3. Click the **Tampermonkey** icon in your browser toolbar → **Create a new script...**
