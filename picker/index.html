@@ -6,17 +6,18 @@
   <title>IG Manifest Hub</title>
   <style>
     :root {
-      --bg: #0f1115;
-      --panel: #171a21;
-      --card: #1e222b;
-      --text: #eef1f5;
-      --muted: #9aa3b2;
+      --bg: #0e1015;
+      --panel: #161922;
+      --card: #1d212b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
       --accent: #3b82f6;
       --accent-hover: #2563eb;
       --green: #16a34a;
+      --green-hover: #15803d;
       --red: #dc2626;
       --warn: #f59e0b;
-      --border: #2c3240;
+      --border: #2b3242;
     }
     * { box-sizing: border-box; }
     body {
@@ -29,8 +30,8 @@
       position: sticky;
       top: 0;
       z-index: 20;
-      background: rgba(23, 26, 33, 0.96);
-      backdrop-filter: blur(8px);
+      background: rgba(22, 25, 34, 0.97);
+      backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--border);
       padding: 10px 16px;
       display: flex;
@@ -44,14 +45,40 @@
       gap: 8px;
     }
     .title {
-      font-weight: 700;
+      font-weight: 800;
       font-size: 16px;
+      letter-spacing: -0.01em;
       margin-right: 4px;
     }
-    .stats {
-      color: var(--muted);
-      font-size: 13px;
+    /* Prominent selection summary badge */
+    .summary-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
       margin-left: auto;
+      background: rgba(59, 130, 246, 0.14);
+      border: 1px solid rgba(59, 130, 246, 0.42);
+      border-radius: 10px;
+      padding: 5px 12px;
+      font-size: 13px;
+      color: #dbeafe;
+    }
+    .summary-bar .user-tag {
+      font-weight: 700;
+      color: #fff;
+    }
+    .summary-bar .num-strong {
+      font-weight: 800;
+      color: #60a5fa;
+      font-size: 14px;
+    }
+    .summary-bar .sep {
+      color: #475569;
+    }
+    .summary-bar.empty {
+      background: #1b202b;
+      border-color: var(--border);
+      color: var(--muted);
     }
     .steps {
       display: flex;
@@ -60,7 +87,7 @@
       align-items: center;
       font-size: 12px;
       color: var(--muted);
-      background: #12151c;
+      background: #11141c;
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 6px 10px;
@@ -88,7 +115,7 @@
     }
     .pill {
       font-size: 11px;
-      padding: 2px 7px;
+      padding: 2px 8px;
       border-radius: 999px;
       border: 1px solid var(--border);
       background: #1b202b;
@@ -96,8 +123,9 @@
     }
     .pill.ok { border-color: rgba(22,163,74,0.5); color: #86efac; }
     .pill.warn { border-color: rgba(245,158,11,0.5); color: #fcd34d; }
+
     button, .btn-label, select, input[type="search"], input[type="number"] {
-      background: #232834;
+      background: #232836;
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 8px;
@@ -105,21 +133,24 @@
       font-size: 13px;
       cursor: pointer;
     }
-    input[type="search"] { cursor: text; min-width: 170px; }
+    input[type="search"] { cursor: text; min-width: 160px; }
     input[type="number"] { cursor: text; width: 64px; padding: 5px 6px; }
-    button:hover, .btn-label:hover { border-color: #4b5563; }
+    button:hover, .btn-label:hover { border-color: #475569; }
     button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
     button.primary:hover { background: var(--accent-hover); }
-    button.success { background: var(--green); border-color: var(--green); color: #fff; font-weight: 600; }
+    button.success { background: var(--green); border-color: var(--green); color: #fff; font-weight: 700; padding: 8px 16px; font-size: 14px; }
+    button.success:hover { background: var(--green-hover); }
     button.danger { background: var(--red); border-color: var(--red); color: #fff; font-weight: 600; }
-    button.tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.tab.active, button.view-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+    button.ghost:hover { color: var(--text); background: #1e2330; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
 
     /* Local Download Panel */
     #downloadPanel {
       display: none;
       margin: 12px 16px 0;
-      padding: 12px 14px;
+      padding: 13px 16px;
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: 12px;
@@ -127,35 +158,59 @@
       gap: 10px;
     }
     #downloadPanel.visible { display: flex; }
+    .dl-main-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .adv-drawer {
+      display: none;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .adv-drawer.open { display: flex; }
     .opt-item {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
+      gap: 6px;
       font-size: 13px;
-      background: #1d212b;
+      background: #1d222e;
       border: 1px solid var(--border);
-      padding: 4px 9px;
+      padding: 5px 10px;
       border-radius: 8px;
       user-select: none;
+    }
+    .opt-item input[type="checkbox"] {
+      accent-color: var(--accent);
+      margin: 0;
+      cursor: pointer;
     }
     .tip {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 15px;
-      height: 15px;
+      width: 16px;
+      height: 16px;
       border-radius: 50%;
-      background: #2f3646;
+      background: #2f374a;
       color: #cbd5e1;
       font-size: 10px;
       font-weight: 700;
       cursor: help;
     }
+    #jobStatus {
+      font-size: 13px;
+      font-weight: 600;
+    }
     #logBox {
       display: none;
       margin: 0;
       padding: 10px 12px;
-      background: #0b0d11;
+      background: #090b10;
       border: 1px solid var(--border);
       border-radius: 8px;
       font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -169,7 +224,7 @@
 
     #dropzone {
       margin: 36px auto;
-      max-width: 600px;
+      max-width: 620px;
       padding: 44px 24px;
       border: 2px dashed var(--border);
       border-radius: 16px;
@@ -178,10 +233,11 @@
       background: var(--panel);
     }
     #dropzone.dragover { border-color: var(--accent); color: var(--text); }
+
     #grid {
       padding: 16px;
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
       gap: 14px;
     }
     .card {
@@ -192,10 +248,48 @@
       display: flex;
       flex-direction: column;
       position: relative;
-      transition: border-color 0.12s, opacity 0.12s;
+      transition: border-color 0.12s, opacity 0.12s, transform 0.1s;
     }
     .card.selected { border-color: var(--accent); }
-    .card.unselected { opacity: 0.55; }
+    .card.unselected { opacity: 0.48; }
+    /* Carousel grouped visual link */
+    .card.in-group {
+      box-shadow: inset 0 4px 0 0 var(--grp-color, #8b5cf6);
+    }
+    .group-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 4px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.04);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+      color: #e2e8f0;
+    }
+    .group-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--grp-color, #8b5cf6);
+      margin-right: 5px;
+      flex-shrink: 0;
+    }
+    .group-toggle-btn {
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.14);
+      color: #e2e8f0;
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .group-toggle-btn:hover {
+      background: rgba(255,255,255,0.18);
+    }
+
     .thumb-wrap {
       position: relative;
       aspect-ratio: 1 / 1;
@@ -228,14 +322,15 @@
       justify-content: flex-end;
     }
     .badge {
-      background: rgba(0, 0, 0, 0.72);
+      background: rgba(0, 0, 0, 0.76);
       color: #fff;
       font-size: 11px;
       padding: 2px 6px;
       border-radius: 6px;
     }
-    .badge.warn { background: rgba(217, 119, 6, 0.9); }
-    .badge.ok { background: rgba(22, 163, 74, 0.88); }
+    .badge.warn { background: rgba(217, 119, 6, 0.92); }
+    .badge.ok { background: rgba(22, 163, 74, 0.9); }
+    .badge.partial { background: rgba(124, 58, 237, 0.92); }
     .meta {
       padding: 8px 10px;
       font-size: 12px;
@@ -243,13 +338,15 @@
       flex-direction: column;
       gap: 2px;
     }
-    .meta .code { font-family: ui-monospace, SFMono-Regular, monospace; color: var(--text); }
+    .meta .code { font-family: ui-monospace, SFMono-Regular, monospace; color: var(--text); font-size: 11px; }
     .meta .date { color: var(--muted); font-size: 11px; }
+
+    /* Modal with per-media selection */
     #modal {
       position: fixed;
       inset: 0;
       z-index: 100;
-      background: rgba(0, 0, 0, 0.84);
+      background: rgba(0, 0, 0, 0.85);
       display: none;
       align-items: center;
       justify-content: center;
@@ -260,7 +357,7 @@
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: 14px;
-      max-width: 900px;
+      max-width: 920px;
       width: 100%;
       max-height: 92vh;
       display: flex;
@@ -274,18 +371,39 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
+      flex-wrap: wrap;
     }
     .modal-body {
       padding: 14px;
       overflow: auto;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 16px;
       align-items: center;
     }
-    .modal-body img, .modal-body video {
+    .modal-slide {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      padding: 10px;
+      border-radius: 10px;
+      background: #11141c;
+      border: 1px solid var(--border);
+    }
+    .modal-slide.unselected { opacity: 0.5; }
+    .modal-slide-bar {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .modal-slide img, .modal-slide video {
       max-width: 100%;
-      max-height: 70vh;
+      max-height: 64vh;
       border-radius: 8px;
       background: #000;
     }
@@ -301,7 +419,7 @@
       </label>
       <button id="refreshHubBtn" style="display:none"></button>
       <button id="exportBtn" disabled></button>
-      <span id="stats" class="stats"></span>
+      <div id="stats" class="summary-bar empty"></div>
       <button id="langBtn" type="button"></button>
     </div>
 
@@ -316,10 +434,10 @@
 
     <div class="row" id="controls" style="display:none">
       <button class="tab active" data-tab="all" id="tabAll"></button>
-      <button class="tab" data-tab="post">Posts</button>
-      <button class="tab" data-tab="reel">Reels</button>
-      <button class="tab" data-tab="tagged">Tagged</button>
-      <button class="tab" data-tab="story">Stories</button>
+      <button class="tab" data-tab="post" id="tabPost"></button>
+      <button class="tab" data-tab="reel" id="tabReel"></button>
+      <button class="tab" data-tab="tagged" id="tabTagged"></button>
+      <button class="tab" data-tab="story" id="tabStory"></button>
       <select id="typeFilter">
         <option value="all"></option>
         <option value="image"></option>
@@ -327,6 +445,7 @@
         <option value="carousel"></option>
         <option value="missing"></option>
       </select>
+      <button id="viewModeBtn" class="view-btn active" type="button"></button>
       <input id="searchInput" type="search" />
       <button id="selectVisibleBtn"></button>
       <button id="invertVisibleBtn"></button>
@@ -335,16 +454,10 @@
   </header>
 
   <section id="downloadPanel">
-    <div class="row">
-      <label class="opt-item">
-        <span id="lblOnly"></span>
-        <select id="optOnly">
-          <option value="all"></option>
-          <option value="direct"></option>
-          <option value="reels"></option>
-        </select>
-        <span class="tip" id="tipOnly">?</span>
-      </label>
+    <div class="dl-main-row">
+      <button id="startDlBtn" class="success" disabled></button>
+      <button id="stopDlBtn" class="danger" style="display:none"></button>
+      <button id="openFolderBtn" disabled></button>
 
       <label class="opt-item">
         <input type="checkbox" id="optPreferYtdlp" />
@@ -358,10 +471,25 @@
         <span class="tip" id="tipSplit">?</span>
       </label>
 
+      <button id="advToggleBtn" class="ghost" type="button"></button>
+      <span id="jobStatus"></span>
+    </div>
+
+    <div class="adv-drawer" id="advDrawer">
       <label class="opt-item">
         <input type="checkbox" id="optDryRun" />
         <span id="lblDryRun"></span>
         <span class="tip" id="tipDryRun">?</span>
+      </label>
+
+      <label class="opt-item">
+        <span id="lblOnly"></span>
+        <select id="optOnly">
+          <option value="all"></option>
+          <option value="direct"></option>
+          <option value="reels"></option>
+        </select>
+        <span class="tip" id="tipOnly">?</span>
       </label>
 
       <label class="opt-item">
@@ -383,13 +511,6 @@
       </label>
     </div>
 
-    <div class="row">
-      <button id="startDlBtn" class="success" disabled></button>
-      <button id="stopDlBtn" class="danger" style="display:none"></button>
-      <button id="openFolderBtn" disabled></button>
-      <span id="jobStatus" style="font-size:13px;color:var(--muted)"></span>
-    </div>
-
     <pre id="logBox"></pre>
   </section>
 
@@ -403,10 +524,12 @@
   <div id="modal">
     <div class="modal-box">
       <div class="modal-head">
-        <span id="modalTitle" style="font-weight:600"></span>
+        <span id="modalTitle" style="font-weight:700"></span>
         <div class="row">
+          <button id="modalSelectAll" type="button"></button>
+          <button id="modalClearAll" type="button"></button>
           <a id="modalLink" target="_blank" rel="noreferrer" style="color:#60a5fa;font-size:13px"></a>
-          <button id="modalClose"></button>
+          <button id="modalClose" type="button"></button>
         </div>
       </div>
       <div id="modalBody" class="modal-body"></div>
@@ -415,129 +538,167 @@
 
   <script>
     const LANG_KEY = 'ig_picker_lang_v1';
+    const GROUP_COLORS = ['#8b5cf6', '#06b6d4', '#f59e0b', '#ec4899', '#10b981', '#f97316'];
+
     const I18N = {
       zh: {
         htmlLang: 'zh-CN',
-        pageTitle: 'IG Manifest Hub — 预览、勾选与本地下载',
+        pageTitle: 'IG Manifest Hub — 预览、单选与本地下载',
         langBtn: 'EN',
         importBtn: '导入 JSON',
         refreshHub: '拉取最新抓取',
         exportBtn: '导出已选 JSON',
-        noManifest: '尚未导入清单',
-        step1: '1. 在 Instagram 点「发送到总控台」或拖入 JSON',
-        step2: '2. 预览并勾选要保存的帖子',
-        step3: '3. 选好参数，点击直接下载',
-        offlinePill: '离线模式（运行 start.bat 开启一键下载）',
+        noManifest: '尚未载入内容',
+        step1: '1. 在 IG 点「发送到总控台」',
+        step2: '2. 勾选要保留的图片/视频',
+        step3: '3. 点击开始下载',
+        offlinePill: '离线模式（运行 start.bat 可直接下载）',
         tabAll: '全部',
-        optAll: '所有媒体类型',
+        tabPost: '帖子',
+        tabReel: '视频',
+        tabTagged: '被标记',
+        tabStory: '快拍',
+        optAll: '所有类型',
         optImage: '仅单图',
         optVideo: '仅视频',
-        optCarousel: '仅轮播',
-        optMissing: '缺 MP4 直链 (需 yt-dlp)',
-        searchPh: '搜索 shortcode / 用户名...',
+        optCarousel: '仅多图轮播',
+        optMissing: '需高清补全的视频',
+        viewExpanded: '展开多图单选：开',
+        viewCollapsed: '按帖子折叠显示',
+        searchPh: '搜索编号 / 用户名...',
         selectVisible: '全选当前',
-        invertVisible: '反选当前',
-        clearVisible: '取消当前',
-        lblOnly: '范围:',
-        onlyAll: '全部（直链 + Reels）',
-        onlyDirect: '仅直链图片/MP4',
-        onlyReels: '仅 yt-dlp Reels',
-        tipOnly: '选择同时下载图片与缺失视频，或只跑其中一个阶段。',
-        lblPreferYtdlp: '1080p 原画 (yt-dlp)',
-        tipPreferYtdlp: '把 720p Embed 视频改走 yt-dlp + ffmpeg 合并下载 1080p 高清版。',
-        lblSplit: '按类型分目录',
-        tipSplit: '在账号目录下分出 reels / tagged / stories 子文件夹。',
-        lblDryRun: '仅体检 (Dry Run)',
-        tipDryRun: '只检查待下载数量和即将过期的链接，不实际下载文件。',
-        lblReelBatch: 'Reels 分批:',
-        tipReelBatch: '0 = 全部跑完；>0 = 每次最多用 yt-dlp 下 N 条，降低 429 风险。',
-        lblCookies: 'Cookies:',
-        cookiesNone: '不使用',
-        tipCookies: '遇到登录墙或私密 Reels 时，可借用浏览器登录态（Windows 下 Chrome 需先关闭）。',
-        startDl: '开始本地下载',
+        invertVisible: '反选',
+        clearVisible: '全不选',
+        lblPreferYtdlp: '优先 1080p 高清视频',
+        tipPreferYtdlp: '开启后会通过 yt-dlp + ffmpeg 合并下载 1080p 原画视频（速度稍慢但画质更高）。',
+        lblSplit: '按分类建子文件夹',
+        tipSplit: '在账号文件夹里自动分出 reels / tagged / stories 子目录。',
+        advOpen: '▾ 收起高级设置',
+        advClosed: '⚙ 高级设置',
+        lblDryRun: '仅检查不下载 (Dry Run)',
+        tipDryRun: '只统计将下载多少个文件、检查链接是否过期，不会真正写入文件。',
+        lblOnly: '下载范围:',
+        onlyAll: '全部内容',
+        onlyDirect: '仅图片/直链视频',
+        onlyReels: '仅高清视频队列',
+        tipOnly: '通常选「全部内容」即可；如果只想补下视频可选第三项。',
+        lblReelBatch: '视频分批上限:',
+        tipReelBatch: '0 = 不限；填入如 15 表示每次最多下 15 条视频，降低限流风险。',
+        lblCookies: '浏览器登录态:',
+        cookiesNone: '不使用（默认）',
+        tipCookies: '仅在下载私密账号或登录受限视频失败时选用（Windows 下选 Chrome 需先关闭浏览器）。',
+        startDlCount: (n) => `开始下载 (${n} 个文件)`,
+        startDlDry: (n) => `开始检查 (${n} 个文件)`,
         stopDl: '停止下载',
-        openFolder: '打开下载目录',
-        jobRunning: '正在下载中...',
-        jobDone: '下载完成！',
-        jobStopped: '已停止下载（已下文件会自动保留）。',
+        openFolder: '打开文件夹',
+        jobRunning: '正在下载中，请稍候...',
+        jobDone: '全部完成！',
+        jobStopped: '已停止（已下好的文件会保留）。',
         jobErr: (rc) => `任务结束（退出码 ${rc}），请查看下方日志。`,
-        dropTitleHub: '在 Instagram 油猴面板点「发送到总控台」，或将 <code>*_manifest.json</code> 拖到这里',
-        dropSubHub: '已连接本地总控台：勾选完成后可直接点「开始本地下载」，无需打开终端。',
+        dropTitleHub: '在 Instagram 面板点「2. 发送到总控台」，或将 <code>*_manifest.json</code> 拖到这里',
+        dropSubHub: '已连接本地总控台：勾选后直接点下载，无需打开命令行。',
         dropTitleOffline: '将 <code>*_manifest.json</code> 拖到这里，或点击上方「导入 JSON」',
-        dropSubOffline: '当前为离线模式。运行 <code>start.bat</code> / <code>start.sh</code> 可启用网页内直接下载。',
+        dropSubOffline: '当前为离线模式。双击运行 <code>start.bat</code> / <code>start.sh</code> 即可启用一键下载。',
         modalLink: '打开 IG 原帖',
         modalClose: '关闭',
+        modalSelectAll: '全选本帖',
+        modalClearAll: '取消本帖',
         noDate: '无日期',
         estSuffix: ' (估)',
-        carouselBadge: (n) => `轮播 ${n}`,
-        ytdlpBadge: '需 yt-dlp',
+        carouselBadge: (n) => `多图 ${n}`,
+        partialBadge: (s, t) => `已选 ${s}/${t}`,
+        groupLabel: (i, t) => `同帖 ${i}/${t}`,
+        groupToggleAll: '整帖取消',
+        groupToggleNone: '整帖全选',
+        ytdlpBadge: '高清视频',
         videoBadge: '视频',
-        statsText: (u, s, a, m, v) => `@${u} | 已选 ${s}/${a} 帖 (${m} 媒体) | 当前显示 ${v}`,
-        modalTitle: (c, d, n) => `${c} · ${d} · ${n} 媒体`,
-        missingNote: '此视频仅含封面图，点击下载后将由 yt-dlp + ffmpeg 获取 1080p 原画。',
+        imageBadge: '图片',
+        slideLabel: (i, t, type) => `第 ${i}/${t} 项 · ${type}`,
+        statsHtml: (u, selPosts, totPosts, selFiles, totFiles, visCount) =>
+          `<span class="user-tag">@${u}</span><span class="sep">|</span>已选 <span class="num-strong">${selFiles}</span>/${totFiles} 文件（${selPosts}/${totPosts} 帖）<span class="sep">|</span>当前显示 ${visCount}`,
+        modalTitle: (c, d, n) => `${c} · ${d} · 共 ${n} 项`,
+        missingNote: '此处仅预览封面，下载时会自动调用 yt-dlp + ffmpeg 获取 1080p 原画视频。',
         errMissingPosts: 'JSON 缺少 posts 数组',
         errLoad: (msg) => '读取 JSON 失败：' + msg,
-        noHubManifest: '本地总控台暂时还没有收到油猴推送的清单。',
+        noHubManifest: '本地总控台暂时还没有收到抓取数据。',
       },
       en: {
         htmlLang: 'en',
         pageTitle: 'IG Manifest Hub — Pick & Download Locally',
         langBtn: '中文',
         importBtn: 'Import JSON',
-        refreshHub: 'Load Latest from Hub',
+        refreshHub: 'Load Latest',
         exportBtn: 'Export Selected JSON',
         noManifest: 'No manifest loaded',
-        step1: '1. Click "Send to Hub" on Instagram (or drop JSON)',
-        step2: '2. Preview & select items',
-        step3: '3. Configure options & download',
-        offlinePill: 'Offline mode (run start.bat / start.sh for built-in downloads)',
+        step1: '1. Click "Send to Hub" on IG',
+        step2: '2. Pick photos & videos',
+        step3: '3. Download locally',
+        offlinePill: 'Offline mode (run start.bat / start.sh for direct downloads)',
         tabAll: 'All',
-        optAll: 'All media types',
-        optImage: 'Single image only',
-        optVideo: 'Video only',
-        optCarousel: 'Carousel only',
-        optMissing: 'Missing MP4 URL (yt-dlp)',
-        searchPh: 'Search shortcode / username...',
-        selectVisible: 'Select Visible',
-        invertVisible: 'Invert Visible',
-        clearVisible: 'Clear Visible',
-        lblOnly: 'Stage:',
-        onlyAll: 'All (Direct + Reels)',
-        onlyDirect: 'Direct CDN only',
-        onlyReels: 'yt-dlp Reels only',
-        tipOnly: 'Run both CDN direct downloads and yt-dlp Reels, or just one stage.',
-        lblPreferYtdlp: '1080p HD (yt-dlp)',
-        tipPreferYtdlp: 'Upgrade 720p Embed video URLs to 1080p DASH via yt-dlp + ffmpeg.',
-        lblSplit: 'Split folders',
-        tipSplit: 'Sort media into reels / tagged / stories subfolders.',
-        lblDryRun: 'Dry run',
-        tipDryRun: 'Preview pending counts and expiring URLs without downloading.',
-        lblReelBatch: 'Reel batch:',
-        tipReelBatch: '0 = all; >0 = cap yt-dlp items per run to stay safe from 429 limits.',
-        lblCookies: 'Cookies:',
-        cookiesNone: 'None',
-        tipCookies: 'Use browser cookies for login-gated Reels (close Chrome on Windows first).',
-        startDl: 'Start Download',
+        tabPost: 'Posts',
+        tabReel: 'Reels',
+        tabTagged: 'Tagged',
+        tabStory: 'Stories',
+        optAll: 'All types',
+        optImage: 'Single photo',
+        optVideo: 'Video',
+        optCarousel: 'Carousels',
+        optMissing: 'HD Video Queue',
+        viewExpanded: 'Expand Carousels: ON',
+        viewCollapsed: 'Grouped by Post',
+        searchPh: 'Search shortcode / user...',
+        selectVisible: 'Select Shown',
+        invertVisible: 'Invert',
+        clearVisible: 'Unselect Shown',
+        lblPreferYtdlp: 'Prefer 1080p HD Video',
+        tipPreferYtdlp: 'Fetch 1080p DASH videos via yt-dlp + ffmpeg instead of 720p Embed MP4s.',
+        lblSplit: 'Sort into Subfolders',
+        tipSplit: 'Automatically organize into reels / tagged / stories subfolders.',
+        advOpen: '▾ Hide Advanced',
+        advClosed: '⚙ Advanced',
+        lblDryRun: 'Dry Run (Check Only)',
+        tipDryRun: 'Preview file counts and check for expired URLs without downloading anything.',
+        lblOnly: 'Scope:',
+        onlyAll: 'Everything',
+        onlyDirect: 'Photos & direct MP4s only',
+        onlyReels: 'HD video queue only',
+        tipOnly: 'Keep "Everything" for normal downloads.',
+        lblReelBatch: 'Video batch cap:',
+        tipReelBatch: '0 = unlimited; set e.g. 15 to cap yt-dlp videos per run to avoid rate limits.',
+        lblCookies: 'Browser Cookies:',
+        cookiesNone: 'None (default)',
+        tipCookies: 'Only needed for private/login-gated videos (close Chrome on Windows first).',
+        startDlCount: (n) => `Download (${n} files)`,
+        startDlDry: (n) => `Check (${n} files)`,
         stopDl: 'Stop',
         openFolder: 'Open Folder',
         jobRunning: 'Downloading...',
-        jobDone: 'Download complete!',
-        jobStopped: 'Stopped (already downloaded files are kept).',
+        jobDone: 'All done!',
+        jobStopped: 'Stopped (completed files are kept).',
         jobErr: (rc) => `Finished with exit code ${rc}. Check logs below.`,
-        dropTitleHub: 'Click "Send to Hub" on Instagram, or drop <code>*_manifest.json</code> here',
+        dropTitleHub: 'Click "2. Send to Hub" on Instagram, or drop <code>*_manifest.json</code> here',
         dropSubHub: 'Connected to Local Control Hub: pick items and download directly — no terminal needed.',
         dropTitleOffline: 'Drop <code>*_manifest.json</code> here, or click "Import JSON" above',
-        dropSubOffline: 'Running in offline mode. Launch <code>start.bat</code> / <code>start.sh</code> to enable direct downloads.',
-        modalLink: 'Open on Instagram',
+        dropSubOffline: 'Running in offline mode. Launch <code>start.bat</code> / <code>start.sh</code> for direct downloads.',
+        modalLink: 'Open on IG',
         modalClose: 'Close',
+        modalSelectAll: 'Select All in Post',
+        modalClearAll: 'Unselect Post',
         noDate: 'No date',
         estSuffix: ' (est.)',
-        carouselBadge: (n) => `Carousel ${n}`,
-        ytdlpBadge: 'yt-dlp',
+        carouselBadge: (n) => `Album ${n}`,
+        partialBadge: (s, t) => `${s}/${t} picked`,
+        groupLabel: (i, t) => `Same Post ${i}/${t}`,
+        groupToggleAll: 'Unselect Post',
+        groupToggleNone: 'Select Post',
+        ytdlpBadge: 'HD Video',
         videoBadge: 'Video',
-        statsText: (u, s, a, m, v) => `@${u} | Selected ${s}/${a} posts (${m} media) | Showing ${v}`,
-        modalTitle: (c, d, n) => `${c} · ${d} · ${n} media`,
-        missingNote: 'Cover image only. Downloading will fetch 1080p HD via yt-dlp + ffmpeg.',
+        imageBadge: 'Photo',
+        slideLabel: (i, t, type) => `Slide ${i}/${t} · ${type}`,
+        statsHtml: (u, selPosts, totPosts, selFiles, totFiles, visCount) =>
+          `<span class="user-tag">@${u}</span><span class="sep">|</span>Picked <span class="num-strong">${selFiles}</span>/${totFiles} files (${selPosts}/${totPosts} posts)<span class="sep">|</span>Showing ${visCount}`,
+        modalTitle: (c, d, n) => `${c} · ${d} · ${n} items`,
+        missingNote: 'Cover preview only. Downloading fetches 1080p HD via yt-dlp + ffmpeg.',
         errMissingPosts: 'JSON is missing a posts array',
         errLoad: (msg) => 'Failed to load JSON: ' + msg,
         noHubManifest: 'No manifest pushed from the userscript yet.',
@@ -560,6 +721,9 @@
       tab: 'all',
       typeFilter: 'all',
       search: '',
+      expandCarousels: true, // Default ON: multi-item posts shown adjacent with shared group banner!
+      showAdv: false,
+      activeModalPost: null,
       jobId: null,
       jobRunning: false,
       logOffset: 0,
@@ -575,6 +739,42 @@
     const exportBtn = $('#exportBtn');
     const downloadPanel = $('#downloadPanel');
     const logBox = $('#logBox');
+
+    function isMediaSelected(post, m) {
+      return post.selected !== false && m.selected !== false;
+    }
+
+    function syncPostSelectedFlag(post) {
+      const media = post.media || [];
+      if (media.length === 0) return;
+      post.selected = media.some((m) => m.selected !== false);
+    }
+
+    function setWholePostSelected(post, checked) {
+      post.selected = checked;
+      for (const m of post.media || []) {
+        m.selected = checked;
+      }
+    }
+
+    function countSelection() {
+      if (!state.manifest) return { selPosts: 0, totPosts: 0, selFiles: 0, totFiles: 0 };
+      let selPosts = 0, selFiles = 0, totFiles = 0;
+      const posts = state.manifest.posts || [];
+      for (const p of posts) {
+        const media = p.media || [];
+        totFiles += media.length;
+        let postHasSel = false;
+        for (const m of media) {
+          if (isMediaSelected(p, m)) {
+            selFiles++;
+            postHasSel = true;
+          }
+        }
+        if (postHasSel) selPosts++;
+      }
+      return { selPosts, totPosts: posts.length, selFiles, totFiles };
+    }
 
     function updateSteps() {
       const s1 = $('#step1'), s2 = $('#step2'), s3 = $('#step3');
@@ -612,6 +812,13 @@
       }
     }
 
+    function updateStartButtonLabel() {
+      const t = getT();
+      const { selFiles } = countSelection();
+      const isDry = $('#optDryRun').checked;
+      $('#startDlBtn').textContent = isDry ? t.startDlDry(selFiles) : t.startDlCount(selFiles);
+    }
+
     function applyStaticLang() {
       const t = getT();
       document.documentElement.lang = t.htmlLang;
@@ -624,6 +831,10 @@
       $('#step2').textContent = t.step2;
       $('#step3').textContent = t.step3;
       $('#tabAll').textContent = t.tabAll;
+      $('#tabPost').textContent = t.tabPost;
+      $('#tabReel').textContent = t.tabReel;
+      $('#tabTagged').textContent = t.tabTagged;
+      $('#tabStory').textContent = t.tabStory;
 
       const opts = $('#typeFilter').options;
       opts[0].textContent = t.optAll;
@@ -632,11 +843,22 @@
       opts[3].textContent = t.optCarousel;
       opts[4].textContent = t.optMissing;
 
+      $('#viewModeBtn').textContent = state.expandCarousels ? t.viewExpanded : t.viewCollapsed;
+      $('#viewModeBtn').classList.toggle('active', state.expandCarousels);
+
       $('#searchInput').placeholder = t.searchPh;
       $('#selectVisibleBtn').textContent = t.selectVisible;
       $('#invertVisibleBtn').textContent = t.invertVisible;
       $('#clearVisibleBtn').textContent = t.clearVisible;
 
+      $('#lblPreferYtdlp').textContent = t.lblPreferYtdlp;
+      $('#tipPreferYtdlp').title = t.tipPreferYtdlp;
+      $('#lblSplit').textContent = t.lblSplit;
+      $('#tipSplit').title = t.tipSplit;
+      $('#advToggleBtn').textContent = state.showAdv ? t.advOpen : t.advClosed;
+
+      $('#lblDryRun').textContent = t.lblDryRun;
+      $('#tipDryRun').title = t.tipDryRun;
       $('#lblOnly').textContent = t.lblOnly;
       const onlyOpts = $('#optOnly').options;
       onlyOpts[0].textContent = t.onlyAll;
@@ -644,19 +866,12 @@
       onlyOpts[2].textContent = t.onlyReels;
       $('#tipOnly').title = t.tipOnly;
 
-      $('#lblPreferYtdlp').textContent = t.lblPreferYtdlp;
-      $('#tipPreferYtdlp').title = t.tipPreferYtdlp;
-      $('#lblSplit').textContent = t.lblSplit;
-      $('#tipSplit').title = t.tipSplit;
-      $('#lblDryRun').textContent = t.lblDryRun;
-      $('#tipDryRun').title = t.tipDryRun;
       $('#lblReelBatch').textContent = t.lblReelBatch;
       $('#tipReelBatch').title = t.tipReelBatch;
       $('#lblCookies').textContent = t.lblCookies;
       $('#optCookies').options[0].textContent = t.cookiesNone;
       $('#tipCookies').title = t.tipCookies;
 
-      $('#startDlBtn').textContent = t.startDl;
       $('#stopDlBtn').textContent = t.stopDl;
       $('#openFolderBtn').textContent = t.openFolder;
 
@@ -664,7 +879,9 @@
       $('#dropSub').innerHTML = state.hubMode ? t.dropSubHub : t.dropSubOffline;
       $('#modalLink').textContent = t.modalLink;
       $('#modalClose').textContent = t.modalClose;
-      if (!state.manifest) statsEl.textContent = t.noManifest;
+      $('#modalSelectAll').textContent = t.modalSelectAll;
+      $('#modalClearAll').textContent = t.modalClearAll;
+      updateStartButtonLabel();
       renderEnvPills();
     }
 
@@ -699,25 +916,34 @@
     function updateStats() {
       const t = getT();
       if (!state.manifest) {
+        statsEl.className = 'summary-bar empty';
         statsEl.textContent = t.noManifest;
         $('#startDlBtn').disabled = true;
         $('#openFolderBtn').disabled = true;
+        updateStartButtonLabel();
         return;
       }
-      const all = state.manifest.posts;
-      const sel = all.filter((p) => p.selected !== false);
-      const mediaTotal = sel.reduce((s, p) => s + (p.media || []).length, 0);
-      const vis = getVisiblePosts();
-      statsEl.textContent = t.statsText(state.manifest.username, sel.length, all.length, mediaTotal, vis.length);
-      exportBtn.disabled = sel.length === 0;
-      $('#startDlBtn').disabled = !state.hubMode || sel.length === 0 || state.jobRunning;
+      const { selPosts, totPosts, selFiles, totFiles } = countSelection();
+      const visPosts = getVisiblePosts();
+      const visCount = state.expandCarousels
+        ? visPosts.reduce((s, p) => s + (p.media || []).length, 0)
+        : visPosts.length;
+
+      statsEl.className = 'summary-bar';
+      statsEl.innerHTML = t.statsHtml(state.manifest.username, selPosts, totPosts, selFiles, totFiles, visCount);
+      exportBtn.disabled = selFiles === 0;
+      $('#startDlBtn').disabled = !state.hubMode || selFiles === 0 || state.jobRunning;
       $('#openFolderBtn').disabled = !state.hubMode || !state.manifest.username;
+      updateStartButtonLabel();
     }
 
     function loadManifestObject(data) {
       if (!data || !Array.isArray(data.posts)) throw new Error(getT().errMissingPosts);
       for (const p of data.posts) {
         if (typeof p.selected !== 'boolean') p.selected = true;
+        for (const m of p.media || []) {
+          if (typeof m.selected !== 'boolean') m.selected = p.selected !== false;
+        }
       }
       state.manifest = data;
       dropzone.style.display = 'none';
@@ -727,114 +953,249 @@
       renderGrid();
     }
 
+    function buildSingleCard(p, m, mIdx, totalInPost, grpColor) {
+      const t = getT();
+      const selected = isMediaSelected(p, m);
+      const inGroup = totalInPost > 1;
+
+      const card = document.createElement('div');
+      card.className = `card ${selected ? 'selected' : 'unselected'}${inGroup ? ' in-group' : ''}`;
+      if (inGroup && grpColor) card.style.setProperty('--grp-color', grpColor);
+
+      if (inGroup) {
+        const strip = document.createElement('div');
+        strip.className = 'group-strip';
+        const left = document.createElement('span');
+        left.innerHTML = `<span class="group-dot"></span>${t.groupLabel(mIdx + 1, totalInPost)}`;
+        strip.appendChild(left);
+
+        if (mIdx === 0) {
+          const allSel = (p.media || []).every((x) => isMediaSelected(p, x));
+          const btn = document.createElement('button');
+          btn.className = 'group-toggle-btn';
+          btn.type = 'button';
+          btn.textContent = allSel ? t.groupToggleAll : t.groupToggleNone;
+          btn.onclick = (e) => {
+            e.stopPropagation();
+            setWholePostSelected(p, !allSel);
+            renderGrid();
+          };
+          strip.appendChild(btn);
+        }
+        card.appendChild(strip);
+      }
+
+      const wrap = document.createElement('div');
+      wrap.className = 'thumb-wrap';
+      wrap.onclick = (e) => {
+        if (e.target.tagName === 'INPUT') return;
+        openModal(p);
+      };
+
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      img.src = m.thumbnail_url || m.url || '';
+      img.alt = p.shortcode;
+      wrap.appendChild(img);
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'check-overlay';
+      cb.checked = selected;
+      cb.onchange = () => {
+        m.selected = cb.checked;
+        syncPostSelectedFlag(p);
+        card.className = `card ${cb.checked ? 'selected' : 'unselected'}${inGroup ? ' in-group' : ''}`;
+        if (inGroup && grpColor) card.style.setProperty('--grp-color', grpColor);
+        updateStats();
+      };
+      wrap.appendChild(cb);
+
+      const badges = document.createElement('div');
+      badges.className = 'badges';
+      if (m.missing_url) {
+        const b = document.createElement('span');
+        b.className = 'badge warn';
+        b.textContent = t.ytdlpBadge;
+        badges.appendChild(b);
+      } else if (m.type === 'video') {
+        const b = document.createElement('span');
+        b.className = 'badge ok';
+        b.textContent = m.quality_tier || (m.source === 'embed' ? '720p' : t.videoBadge);
+        badges.appendChild(b);
+      }
+      wrap.appendChild(badges);
+
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.innerHTML = `
+        <span class="code">${p.shortcode}</span>
+        <span class="date">${fmtDate(p.taken_at)}${p.taken_at_source === 'pk_estimated' ? t.estSuffix : ''}</span>
+      `;
+
+      card.append(wrap, meta);
+      return card;
+    }
+
+    function buildCollapsedPostCard(p) {
+      const t = getT();
+      const media = p.media || [];
+      const m0 = media[0] || {};
+      const selCount = media.filter((m) => isMediaSelected(p, m)).length;
+      const selected = selCount > 0;
+
+      const card = document.createElement('div');
+      card.className = `card ${selected ? 'selected' : 'unselected'}`;
+
+      const wrap = document.createElement('div');
+      wrap.className = 'thumb-wrap';
+      wrap.onclick = (e) => {
+        if (e.target.tagName === 'INPUT') return;
+        openModal(p);
+      };
+
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      img.src = m0.thumbnail_url || m0.url || '';
+      img.alt = p.shortcode;
+      wrap.appendChild(img);
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'check-overlay';
+      cb.checked = selected;
+      cb.indeterminate = selCount > 0 && selCount < media.length;
+      cb.onchange = () => {
+        setWholePostSelected(p, cb.checked);
+        renderGrid();
+      };
+      wrap.appendChild(cb);
+
+      const badges = document.createElement('div');
+      badges.className = 'badges';
+      if (media.length > 1) {
+        const b = document.createElement('span');
+        b.className = selCount > 0 && selCount < media.length ? 'badge partial' : 'badge';
+        b.textContent = selCount > 0 && selCount < media.length
+          ? t.partialBadge(selCount, media.length)
+          : t.carouselBadge(media.length);
+        badges.appendChild(b);
+      }
+      if (hasMissingVideo(p)) {
+        const b = document.createElement('span');
+        b.className = 'badge warn';
+        b.textContent = t.ytdlpBadge;
+        badges.appendChild(b);
+      } else if (hasVideo(p)) {
+        const b = document.createElement('span');
+        b.className = 'badge ok';
+        b.textContent = m0.quality_tier || (m0.source === 'embed' ? '720p' : t.videoBadge);
+        badges.appendChild(b);
+      }
+      wrap.appendChild(badges);
+
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.innerHTML = `
+        <span class="code">${p.shortcode}</span>
+        <span class="date">${fmtDate(p.taken_at)}${p.taken_at_source === 'pk_estimated' ? t.estSuffix : ''}</span>
+      `;
+
+      card.append(wrap, meta);
+      return card;
+    }
+
     function renderGrid() {
       grid.innerHTML = '';
       if (!state.manifest) {
         updateStats();
         return;
       }
-      const t = getT();
       const posts = getVisiblePosts();
       const frag = document.createDocumentFragment();
+      let groupIdx = 0;
 
       for (const p of posts) {
-        const m0 = (p.media || [])[0] || {};
-        const thumb = m0.thumbnail_url || m0.url || '';
-        const selected = p.selected !== false;
-
-        const card = document.createElement('div');
-        card.className = `card ${selected ? 'selected' : 'unselected'}`;
-
-        const wrap = document.createElement('div');
-        wrap.className = 'thumb-wrap';
-        wrap.onclick = (e) => {
-          if (e.target.tagName === 'INPUT') return;
-          openModal(p);
-        };
-
-        const img = document.createElement('img');
-        img.loading = 'lazy';
-        img.referrerPolicy = 'no-referrer';
-        img.src = thumb;
-        img.alt = p.shortcode;
-        wrap.appendChild(img);
-
-        const cb = document.createElement('input');
-        cb.type = 'checkbox';
-        cb.className = 'check-overlay';
-        cb.checked = selected;
-        cb.onchange = () => {
-          p.selected = cb.checked;
-          card.className = `card ${cb.checked ? 'selected' : 'unselected'}`;
-          updateStats();
-        };
-        wrap.appendChild(cb);
-
-        const badges = document.createElement('div');
-        badges.className = 'badges';
-        if (isCarousel(p)) {
-          const b = document.createElement('span');
-          b.className = 'badge';
-          b.textContent = t.carouselBadge(p.media.length);
-          badges.appendChild(b);
+        const media = p.media || [];
+        if (state.expandCarousels) {
+          const grpColor = media.length > 1 ? GROUP_COLORS[groupIdx++ % GROUP_COLORS.length] : null;
+          media.forEach((m, idx) => {
+            frag.appendChild(buildSingleCard(p, m, idx, media.length, grpColor));
+          });
+        } else {
+          frag.appendChild(buildCollapsedPostCard(p));
         }
-        if (hasMissingVideo(p)) {
-          const b = document.createElement('span');
-          b.className = 'badge warn';
-          b.textContent = t.ytdlpBadge;
-          badges.appendChild(b);
-        } else if (hasVideo(p)) {
-          const b = document.createElement('span');
-          b.className = 'badge ok';
-          b.textContent = m0.quality_tier || (m0.source === 'embed' ? '720p' : t.videoBadge);
-          badges.appendChild(b);
-        }
-        wrap.appendChild(badges);
-
-        const meta = document.createElement('div');
-        meta.className = 'meta';
-        meta.innerHTML = `
-          <span class="code">${p.shortcode}</span>
-          <span class="date">${fmtDate(p.taken_at)}${p.taken_at_source === 'pk_estimated' ? t.estSuffix : ''}</span>
-        `;
-
-        card.append(wrap, meta);
-        frag.appendChild(card);
       }
 
       grid.appendChild(frag);
       updateStats();
     }
 
-    function openModal(post) {
+    function renderModalSlides(post) {
       const t = getT();
-      const kind = (post.sources || []).includes('reel') ? 'reel' : 'p';
-      $('#modalTitle').textContent = t.modalTitle(post.shortcode, fmtDate(post.taken_at), (post.media || []).length);
-      $('#modalLink').href = `https://www.instagram.com/${kind}/${post.shortcode}/`;
       const body = $('#modalBody');
       body.innerHTML = '';
+      const media = post.media || [];
 
-      for (const m of post.media || []) {
+      media.forEach((m, idx) => {
+        const selected = isMediaSelected(post, m);
+        const slide = document.createElement('div');
+        slide.className = `modal-slide ${selected ? '' : 'unselected'}`;
+
+        const bar = document.createElement('div');
+        bar.className = 'modal-slide-bar';
+
+        const lbl = document.createElement('label');
+        lbl.style.cssText = 'display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:#e2e8f0;font-weight:600;';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = selected;
+        cb.style.cssText = 'width:16px;height:16px;accent-color:#3b82f6;cursor:pointer;';
+        cb.onchange = () => {
+          m.selected = cb.checked;
+          syncPostSelectedFlag(post);
+          slide.className = `modal-slide ${cb.checked ? '' : 'unselected'}`;
+          renderGrid();
+        };
+        const typeText = m.type === 'video' ? (m.missing_url ? t.ytdlpBadge : t.videoBadge) : t.imageBadge;
+        const span = document.createElement('span');
+        span.textContent = t.slideLabel(idx + 1, media.length, typeText);
+        lbl.append(cb, span);
+        bar.appendChild(lbl);
+        slide.appendChild(bar);
+
         if (m.type === 'video' && !m.missing_url) {
           const v = document.createElement('video');
           v.src = m.url;
           v.controls = true;
           v.preload = 'metadata';
           if (m.thumbnail_url) v.poster = m.thumbnail_url;
-          body.appendChild(v);
+          slide.appendChild(v);
         } else {
           const img = document.createElement('img');
           img.referrerPolicy = 'no-referrer';
           img.src = m.url || m.thumbnail_url || '';
-          body.appendChild(img);
+          slide.appendChild(img);
           if (m.missing_url) {
             const note = document.createElement('div');
-            note.style.cssText = 'color:#fbbf24;font-size:13px;';
+            note.style.cssText = 'color:#fbbf24;font-size:12px;';
             note.textContent = t.missingNote;
-            body.appendChild(note);
+            slide.appendChild(note);
           }
         }
-      }
+        body.appendChild(slide);
+      });
+    }
+
+    function openModal(post) {
+      state.activeModalPost = post;
+      const t = getT();
+      const kind = (post.sources || []).includes('reel') ? 'reel' : 'p';
+      $('#modalTitle').textContent = t.modalTitle(post.shortcode, fmtDate(post.taken_at), (post.media || []).length);
+      $('#modalLink').href = `https://www.instagram.com/${kind}/${post.shortcode}/`;
+      renderModalSlides(post);
       $('#modal').classList.add('open');
     }
 
@@ -853,10 +1214,11 @@
 
     function exportSelected() {
       if (!state.manifest) return;
+      const { selPosts } = countSelection();
       const out = {
         ...state.manifest,
         exported_at: new Date().toISOString(),
-        selected_count: state.manifest.posts.filter((p) => p.selected !== false).length,
+        selected_count: selPosts,
       };
       const blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
@@ -999,6 +1361,9 @@
       try { localStorage.setItem(LANG_KEY, state.lang); } catch (_) {}
       applyStaticLang();
       renderGrid();
+      if (state.activeModalPost && $('#modal').classList.contains('open')) {
+        openModal(state.activeModalPost);
+      }
     };
     $('#fileInput').onchange = (e) => loadJsonFile(e.target.files?.[0]);
     $('#refreshHubBtn').onclick = () => fetchHubManifest(null, false);
@@ -1006,6 +1371,32 @@
     $('#startDlBtn').onclick = startDownload;
     $('#stopDlBtn').onclick = stopDownload;
     $('#openFolderBtn').onclick = openFolder;
+    $('#optDryRun').onchange = updateStartButtonLabel;
+
+    $('#advToggleBtn').onclick = () => {
+      state.showAdv = !state.showAdv;
+      $('#advDrawer').classList.toggle('open', state.showAdv);
+      applyStaticLang();
+    };
+
+    $('#viewModeBtn').onclick = () => {
+      state.expandCarousels = !state.expandCarousels;
+      applyStaticLang();
+      renderGrid();
+    };
+
+    $('#modalSelectAll').onclick = () => {
+      if (!state.activeModalPost) return;
+      setWholePostSelected(state.activeModalPost, true);
+      renderModalSlides(state.activeModalPost);
+      renderGrid();
+    };
+    $('#modalClearAll').onclick = () => {
+      if (!state.activeModalPost) return;
+      setWholePostSelected(state.activeModalPost, false);
+      renderModalSlides(state.activeModalPost);
+      renderGrid();
+    };
     $('#modalClose').onclick = () => $('#modal').classList.remove('open');
     $('#modal').onclick = (e) => { if (e.target.id === 'modal') $('#modal').classList.remove('open'); };
     $('#typeFilter').onchange = (e) => { state.typeFilter = e.target.value; renderGrid(); };
@@ -1020,9 +1411,15 @@
       };
     });
 
-    $('#selectVisibleBtn').onclick = () => { getVisiblePosts().forEach((p) => { p.selected = true; }); renderGrid(); };
-    $('#clearVisibleBtn').onclick = () => { getVisiblePosts().forEach((p) => { p.selected = false; }); renderGrid(); };
-    $('#invertVisibleBtn').onclick = () => { getVisiblePosts().forEach((p) => { p.selected = !(p.selected !== false); }); renderGrid(); };
+    $('#selectVisibleBtn').onclick = () => { getVisiblePosts().forEach((p) => setWholePostSelected(p, true)); renderGrid(); };
+    $('#clearVisibleBtn').onclick = () => { getVisiblePosts().forEach((p) => setWholePostSelected(p, false)); renderGrid(); };
+    $('#invertVisibleBtn').onclick = () => {
+      getVisiblePosts().forEach((p) => {
+        for (const m of p.media || []) m.selected = !isMediaSelected(p, m);
+        syncPostSelectedFlag(p);
+      });
+      renderGrid();
+    };
 
     ['dragenter', 'dragover'].forEach((ev) => {
       dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.add('dragover'); });

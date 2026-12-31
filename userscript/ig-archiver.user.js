@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Instagram Profile Manifest Archiver
 // @namespace    local.ig.archiver
-// @version      2.8.0
+// @version      2.9.1
 // @description  IndexedDB persistence + 429 backoff/circuit-breaker + zero-request pk timestamp estimation + Embed MP4 extraction + Local Control Hub bridge + bilingual EN/ZH UI (schema v2)
 // @match        https://www.instagram.com/*
 // @downloadURL  https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js
@@ -34,7 +34,7 @@
     zh: {
       toggleLangTitle: '切换为英文 (Switch to English)',
       collapseTitle: '折叠/展开',
-      ready: '就绪（切标签页或轻滑1次捕获模板）',
+      ready: '就绪：先点「1. 抓取内容」，再点「2. 发送到总控台」',
       restored: (n) => `已从本地恢复 ${n} 条历史记录`,
       restoredWithTs: (n, b) => `已恢复 ${n} 条（顺手推算补齐 ${b} 个时间戳）`,
       imported: (n) => `已导入并合并 ${n} 条记录`,
@@ -42,7 +42,7 @@
       importFailed: (msg) => `导入失败: ${msg}`,
       importConfirmUser: (from, cur) => `导入文件的账号是 @${from}，当前页面是 @${cur}，确认继续合并？`,
       importNoPosts: 'JSON 缺少 posts 数组',
-      cleared: '已清空当前账号记录（保留模板与冷却状态）',
+      cleared: '已清空当前账号记录并重置抓取进度（可直接重新点「1. 抓取内容」）',
       stopping: '正在停止...',
       stopped: '已手动停止（进度已保存）',
       needOne: '请至少勾选一项',
@@ -81,15 +81,25 @@
       btnExport: '导出 JSON',
       btnImport: '导入 JSON',
       btnClear: '清空当前',
-      btnSendHub: '发送到总控台',
+      btnSendHub: '2. 发送到总控台',
+      btnRunStep: '1. 抓取内容',
       sendingHub: '正在发送到本地总控台...',
-      sentHub: (n) => `已发送 ${n} 条到本地总控台`,
-      hubOffline: '本地总控台未启动，请先运行 start.bat / start.sh（或直接导出 JSON）',
+      sentHub: (n) => `已发送 ${n} 帖到总控台，请在弹出的网页中勾选下载`,
+      hubOffline: '未检测到本地总控台：请先双击运行 start.bat（或在下方导出 JSON）',
+      summaryPill: (posts, media) => `已抓 ${posts} 帖 · ${media} 文件`,
+      statPosts: '帖子',
+      statReels: '视频',
+      statTagged: '被标记',
+      statStories: '快拍',
+      moreClosed: '▸ 更多选项 / 离线导入导出 / 调试信息',
+      moreOpen: '▾ 收起更多选项',
+      hintScroll: '提示：请先在页面轻滑一下（或切到 Reels 标签）以自动准备抓取',
+      nothingToSend: '当前勾选分类下没有可发送/导出的内容，请先勾选并抓取',
     },
     en: {
       toggleLangTitle: 'Switch to Chinese (切换中文)',
       collapseTitle: 'Collapse / Expand',
-      ready: 'Ready (switch tabs or scroll slightly to capture templates)',
+      ready: 'Ready: click "1. Fetch Posts", then "2. Send to Hub"',
       restored: (n) => `Restored ${n} cached items from IndexedDB`,
       restoredWithTs: (n, b) => `Restored ${n} items (estimated ${b} timestamps)`,
       imported: (n) => `Imported & merged ${n} items`,
@@ -97,7 +107,7 @@
       importFailed: (msg) => `Import failed: ${msg}`,
       importConfirmUser: (from, cur) => `Manifest belongs to @${from}, current page is @${cur}. Merge anyway?`,
       importNoPosts: 'JSON is missing a posts array',
-      cleared: 'Cleared current profile data (templates & cooldown kept)',
+      cleared: 'Cleared profile data & reset cursors (ready to fetch from page 1)',
       stopping: 'Stopping...',
       stopped: 'Stopped manually (progress saved)',
       needOne: 'Select at least one option',
@@ -126,7 +136,7 @@
       pendingEmbed: (n) => `Pending:${n}`,
       onlyYtdlp: (n) => `yt-dlp:${n}`,
       tplLine: (tp, tr, tt, seen, uid) => `Tpl: P[${tp}] R[${tr}] T[${tt}] | Hooked:${seen} UID:${uid}`,
-      tplDone: '✓',
+      tplDone: 'done',
       uidPending: 'pending',
       embedLabel: 'Embed MP4',
       batchLabel: 'Batch:',
@@ -136,10 +146,20 @@
       btnExport: 'Export JSON',
       btnImport: 'Import JSON',
       btnClear: 'Clear',
-      btnSendHub: 'Send to Hub',
+      btnSendHub: '2. Send to Hub',
+      btnRunStep: '1. Fetch Posts',
       sendingHub: 'Sending to Local Control Hub...',
-      sentHub: (n) => `Sent ${n} items to Local Control Hub`,
-      hubOffline: 'Local Hub not running — launch start.bat / start.sh first (or use Export JSON)',
+      sentHub: (n) => `Sent ${n} posts to Hub — pick & download in the Hub tab`,
+      hubOffline: 'Local Hub not running — run start.bat / start.sh first (or Export JSON below)',
+      summaryPill: (posts, media) => `${posts} posts · ${media} files`,
+      statPosts: 'Posts',
+      statReels: 'Reels',
+      statTagged: 'Tagged',
+      statStories: 'Stories',
+      moreClosed: '▸ More options / Offline JSON / Debug info',
+      moreOpen: '▾ Hide more options',
+      hintScroll: 'Tip: scroll slightly (or switch to Reels tab) so the script can capture feed data',
+      nothingToSend: 'No items in the checked categories — check a category and fetch first',
     },
   };
 
@@ -174,7 +194,9 @@
     running: false,
     stopFlag: false,
     collapsed: false,
+    showMore: false,
     statusText: '',
+    statusTone: 'info',
     opts: {
       posts: true,
       reels: true,
@@ -185,8 +207,9 @@
   };
   state.statusText = getT().ready;
 
-  function setStatus(msg) {
+  function setStatus(msg, tone = 'info') {
     state.statusText = msg;
+    state.statusTone = tone;
   }
 
   function sleep(ms) {
@@ -1045,6 +1068,7 @@
 
       if (params && docId && params.get('variables')) {
         const fullUrl = reqUrl.startsWith('http') ? reqUrl : new URL(reqUrl, location.origin).href;
+        const prevTpl = state.gqlTemplates[bucket];
         state.gqlTemplates[bucket] = {
           url: fullUrl,
           paramsStr: params.toString(),
@@ -1054,6 +1078,8 @@
           friendlyName,
           docId,
           connectionKey: key,
+          restartFromStart: !!prevTpl?.restartFromStart,
+          fullSweepDone: false,
         };
         console.log(
           `[IG Archiver] Captured ${bucket} template | name=${friendlyName} doc_id=${docId} key=${key} added=${added} filtered=${skipped} hasNext=${conn.page_info.has_next_page}`
@@ -1171,6 +1197,17 @@
   }
 
   function setCursorOnVariables(vars, cursor) {
+    if (cursor === null) {
+      if (vars.data && typeof vars.data === 'object') {
+        if ('after' in vars.data) vars.data.after = null;
+        if ('before' in vars.data) vars.data.before = null;
+        if ('last' in vars.data) vars.data.last = null;
+      }
+      if ('after' in vars) vars.after = null;
+      if ('before' in vars) vars.before = null;
+      if ('last' in vars) vars.last = null;
+      return;
+    }
     if (vars.data && typeof vars.data === 'object' && 'after' in vars.data) {
       vars.data.after = cursor;
     } else {
@@ -1182,13 +1219,29 @@
     const t = getT();
     const tpl = state.gqlTemplates[bucketName];
     if (!tpl) return { ok: false, reason: t.missingTpl(bucketName) };
-    if (!tpl.hasNextPage || !tpl.lastCursor) return { ok: true, skippedDone: true };
 
-    const seenCursors = new Set([tpl.lastCursor]);
-    let cursor = tpl.lastCursor;
+    const bucketEmpty = state[bucketName].size === 0;
+    const postsIncomplete =
+      bucketName === 'posts' &&
+      typeof state.expectedPostCount === 'number' &&
+      state.expectedPostCount > 0 &&
+      state.posts.size < state.expectedPostCount;
+
+    const shouldRestart =
+      !!tpl.restartFromStart ||
+      (!tpl.fullSweepDone && (bucketEmpty || (postsIncomplete && !tpl.hasNextPage)));
+
+    if (!shouldRestart && (!tpl.hasNextPage || !tpl.lastCursor)) {
+      return { ok: true, skippedDone: true };
+    }
+
+    const seenCursors = new Set();
+    let cursor = shouldRestart ? null : tpl.lastCursor;
+    if (cursor) seenCursors.add(cursor);
+    let isRestartFirstPage = shouldRestart;
     let page = 0;
 
-    while (!state.stopFlag && cursor) {
+    while (!state.stopFlag && (isRestartFirstPage || cursor)) {
       page++;
       const params = new URLSearchParams(tpl.paramsStr);
       let vars;
@@ -1197,7 +1250,7 @@
       } catch (_) {
         return { ok: false, reason: t.varsErr };
       }
-      setCursorOnVariables(vars, cursor);
+      setCursorOnVariables(vars, isRestartFirstPage ? null : cursor);
       params.set('variables', JSON.stringify(vars));
 
       const headers = {
@@ -1246,11 +1299,17 @@
       }
       updateUI();
 
+      isRestartFirstPage = false;
+      tpl.restartFromStart = false;
+
       const next = connFound.conn.page_info.end_cursor ? String(connFound.conn.page_info.end_cursor) : '';
       tpl.lastCursor = next || null;
       tpl.hasNextPage = !!connFound.conn.page_info.has_next_page;
 
-      if (!tpl.hasNextPage || !next || seenCursors.has(next)) break;
+      if (!tpl.hasNextPage || !next || seenCursors.has(next)) {
+        if (shouldRestart || !tpl.hasNextPage) tpl.fullSweepDone = true;
+        break;
+      }
       seenCursors.add(next);
       cursor = next;
       await sleep(jitter(PAGE_DELAY_MIN, PAGE_DELAY_MAX));
@@ -1461,14 +1520,14 @@
     updateUI();
   }
 
-  function mergeBuckets() {
+  function mergeBuckets(onlySelected = false) {
     const merged = new Map();
-    const mapPairs = [
-      ['post', state.posts],
-      ['reel', state.reels],
-      ['tagged', state.tagged],
-      ['story', state.stories],
-    ];
+    const mapPairs = [];
+    if (!onlySelected || state.opts.posts) mapPairs.push(['post', state.posts]);
+    if (!onlySelected || state.opts.reels) mapPairs.push(['reel', state.reels]);
+    if (!onlySelected || state.opts.tagged) mapPairs.push(['tagged', state.tagged]);
+    mapPairs.push(['story', state.stories]);
+
     for (const [src, bucket] of mapPairs) {
       for (const [code, item] of bucket.entries()) {
         const existing = merged.get(code);
@@ -1496,7 +1555,7 @@
 
   function buildManifestPayload() {
     const username = state.username || getUsernameFromPath() || 'instagram_user';
-    const merged = mergeBuckets();
+    const merged = mergeBuckets(true);
     const postsArr = Array.from(merged.values()).sort((a, b) => (b.taken_at || 0) - (a.taken_at || 0));
     const missingVideos = postsArr.reduce((s, p) => s + p.media.filter((m) => m.missing_url).length, 0);
     const embedUnavailable = postsArr.reduce((s, p) => s + p.media.filter((m) => m.embed_unavailable).length, 0);
@@ -1508,10 +1567,11 @@
       username,
       user_id: state.userId,
       expected_post_count: state.expectedPostCount,
+      included_buckets: ['posts', 'reels', 'tagged'].filter((k) => state.opts[k]),
       counts: {
-        posts: state.posts.size,
-        reels: state.reels.size,
-        tagged: state.tagged.size,
+        posts: state.opts.posts ? state.posts.size : 0,
+        reels: state.opts.reels ? state.reels.size : 0,
+        tagged: state.opts.tagged ? state.tagged.size : 0,
         stories: state.stories.size,
         unique_total: postsArr.length,
         missing_video_urls: missingVideos,
@@ -1530,7 +1590,12 @@
   function exportManifest() {
     const { username, payload, postsArr, missingVideos, embedUnavailable } = buildManifestPayload();
     const t = getT();
-    setStatus(missingVideos > 0 ? t.exportedMissing(missingVideos, embedUnavailable) : t.exported(postsArr.length));
+    if (postsArr.length === 0) {
+      setStatus(t.nothingToSend, 'warn');
+      updateUI();
+      return;
+    }
+    setStatus(missingVideos > 0 ? t.exportedMissing(missingVideos, embedUnavailable) : t.exported(postsArr.length), 'success');
     updateUI();
 
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -1546,25 +1611,30 @@
   function sendToHub() {
     const { payload, postsArr } = buildManifestPayload();
     const t = getT();
-    setStatus(t.sendingHub);
+    if (postsArr.length === 0) {
+      setStatus(t.nothingToSend, 'warn');
+      updateUI();
+      return;
+    }
+    setStatus(t.sendingHub, 'info');
     updateUI();
 
     const onSuccess = (respText) => {
       try {
         const res = JSON.parse(respText);
         if (res.ok && res.hub_url) {
-          setStatus(t.sentHub(postsArr.length));
+          setStatus(t.sentHub(postsArr.length), 'success');
           updateUI();
           window.open(res.hub_url, 'ig_archiver_hub');
           return;
         }
       } catch (_) {}
-      setStatus(t.hubOffline);
+      setStatus(t.hubOffline, 'error');
       updateUI();
     };
 
     const onError = () => {
-      setStatus(t.hubOffline);
+      setStatus(t.hubOffline, 'error');
       updateUI();
     };
 
@@ -1621,20 +1691,26 @@
     reader.readAsText(file, 'utf-8');
   }
 
-  // ---- UI ----
+  // ---- UI (v2.9.0 UX Redesign: Top Status Banner + Plain Labels + Collapsible Advanced) ----
   let uiBox = null;
   let bodyWrap = null;
   let titleEl = null;
+  let summaryPillEl = null;
+  let statusEl = null;
   let countEl = null;
   let tplEl = null;
-  let statusEl = null;
   let runBtn = null;
   let hubBtn = null;
+  let moreToggleBtn = null;
+  let moreDrawer = null;
   let exportBtn = null;
   let importBtn = null;
   let clearBtn = null;
   let langBtn = null;
   let minBtn = null;
+  let optPostsSpan = null;
+  let optReelsSpan = null;
+  let optTaggedSpan = null;
   let embedLabelNode = null;
   let batchLabelNode = null;
   let batchInput = null;
@@ -1642,11 +1718,12 @@
 
   function makeCheckbox(labelText, key) {
     const lbl = document.createElement('label');
-    lbl.style.cssText = 'display:inline-flex;align-items:center;gap:3px;cursor:pointer;font-size:11px;user-select:none;white-space:nowrap;';
+    lbl.style.cssText = 'display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;user-select:none;white-space:nowrap;color:#e5e7eb;';
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.checked = state.opts[key];
-    cb.onchange = () => { state.opts[key] = cb.checked; };
+    cb.style.cssText = 'accent-color:#3b82f6;cursor:pointer;margin:0;';
+    cb.onchange = () => { state.opts[key] = cb.checked; updateUI(); };
     const span = document.createElement('span');
     span.textContent = labelText;
     lbl.append(cb, span);
@@ -1659,9 +1736,22 @@
       localStorage.setItem(LANG_KEY, state.lang);
     } catch (_) {}
     if (!state.running && getRemainingCooldownSec() === 0) {
-      setStatus(getT().ready);
+      setStatus(getT().ready, 'info');
     }
     updateUI();
+  }
+
+  function applyStatusStyle(el, tone) {
+    const styles = {
+      info:    { bg: 'rgba(59,130,246,0.16)',  border: 'rgba(59,130,246,0.45)',  color: '#93c5fd' },
+      success: { bg: 'rgba(22,163,74,0.18)',   border: 'rgba(34,197,94,0.5)',    color: '#86efac' },
+      warn:    { bg: 'rgba(245,158,11,0.18)',  border: 'rgba(245,158,11,0.55)',  color: '#fcd34d' },
+      error:   { bg: 'rgba(220,38,38,0.2)',    border: 'rgba(248,113,113,0.55)', color: '#fca5a5' },
+    };
+    const s = styles[tone] || styles.info;
+    el.style.background = s.bg;
+    el.style.borderColor = s.border;
+    el.style.color = s.color;
   }
 
   function ensureUI() {
@@ -1673,63 +1763,111 @@
       'right:16px',
       'bottom:16px',
       'z-index:999999',
-      'background:rgba(20,20,22,0.94)',
-      'color:#f1f1f1',
-      'padding:9px 11px',
-      'border-radius:10px',
-      'font:12px/1.4 -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif',
-      'box-shadow:0 4px 18px rgba(0,0,0,0.45)',
+      'background:rgba(18,20,26,0.96)',
+      'color:#f1f5f9',
+      'padding:11px 13px',
+      'border-radius:12px',
+      'font:12px/1.45 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif',
+      'box-shadow:0 8px 28px rgba(0,0,0,0.55)',
       'display:flex',
       'flex-direction:column',
-      'gap:5px',
-      'min-width:270px',
-      'max-width:385px',
-      'backdrop-filter:blur(6px)',
+      'gap:8px',
+      'min-width:295px',
+      'max-width:375px',
+      'backdrop-filter:blur(8px)',
       'border:1px solid rgba(255,255,255,0.14)',
     ].join(';');
 
     const headRow = document.createElement('div');
     headRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;';
 
-    titleEl = document.createElement('div');
-    titleEl.style.cssText = 'font-weight:700;font-size:12px;flex:1;';
+    const titleWrap = document.createElement('div');
+    titleWrap.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;flex:1;';
+
+    titleEl = document.createElement('span');
+    titleEl.style.cssText = 'font-weight:700;font-size:13px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px;';
+
+    summaryPillEl = document.createElement('span');
+    summaryPillEl.style.cssText = 'font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;background:rgba(59,130,246,0.2);border:1px solid rgba(59,130,246,0.45);color:#bfdbfe;white-space:nowrap;';
+
+    titleWrap.append(titleEl, summaryPillEl);
 
     const headBtns = document.createElement('div');
-    headBtns.style.cssText = 'display:flex;align-items:center;gap:4px;';
+    headBtns.style.cssText = 'display:flex;align-items:center;gap:4px;flex-shrink:0;';
 
     langBtn = document.createElement('button');
-    langBtn.style.cssText = 'border:1px solid rgba(255,255,255,0.22);background:#2a2d36;color:#e5e7eb;cursor:pointer;font-size:10px;padding:1px 5px;border-radius:4px;';
+    langBtn.style.cssText = 'border:1px solid rgba(255,255,255,0.22);background:#262b36;color:#e5e7eb;cursor:pointer;font-size:10px;padding:2px 6px;border-radius:5px;';
     langBtn.onclick = toggleLang;
 
     minBtn = document.createElement('button');
     minBtn.textContent = '—';
-    minBtn.style.cssText = 'border:none;background:transparent;color:#bbb;cursor:pointer;font-size:13px;padding:0 4px;';
+    minBtn.style.cssText = 'border:none;background:transparent;color:#cbd5e1;cursor:pointer;font-size:14px;padding:0 5px;';
     minBtn.onclick = () => {
       state.collapsed = !state.collapsed;
       bodyWrap.style.display = state.collapsed ? 'none' : 'flex';
       minBtn.textContent = state.collapsed ? '+' : '—';
     };
     headBtns.append(langBtn, minBtn);
-    headRow.append(titleEl, headBtns);
+    headRow.append(titleWrap, headBtns);
 
     bodyWrap = document.createElement('div');
-    bodyWrap.style.cssText = 'display:flex;flex-direction:column;gap:5px;';
+    bodyWrap.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
+
+    // Prominent Top Status Banner
+    statusEl = document.createElement('div');
+    statusEl.style.cssText = 'font-size:12px;font-weight:500;padding:7px 9px;border-radius:8px;border:1px solid rgba(59,130,246,0.45);word-break:break-word;line-height:1.4;';
 
     countEl = document.createElement('div');
-    countEl.style.cssText = 'font-size:11px;color:#cfcfd6;';
-
-    tplEl = document.createElement('div');
-    tplEl.style.cssText = 'font-size:10px;color:#9ea0ab;';
+    countEl.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;font-size:11px;color:#cbd5e1;';
 
     const optRow = document.createElement('div');
-    optRow.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;';
+    optRow.style.cssText = 'display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:2px 0;';
+    const cbPosts = makeCheckbox('Posts', 'posts');
+    const cbReels = makeCheckbox('Reels', 'reels');
+    const cbTagged = makeCheckbox('Tagged', 'tagged');
+    optPostsSpan = cbPosts.span;
+    optReelsSpan = cbReels.span;
+    optTaggedSpan = cbTagged.span;
+    optRow.append(cbPosts.lbl, cbReels.lbl, cbTagged.lbl);
+
+    const btnRow1 = document.createElement('div');
+    btnRow1.style.cssText = 'display:flex;gap:7px;';
+
+    runBtn = document.createElement('button');
+    runBtn.style.cssText = 'flex:1;padding:7px 10px;border:none;border-radius:8px;background:#2563eb;color:#fff;cursor:pointer;font-weight:600;font-size:12px;';
+    runBtn.onclick = () => {
+      if (state.running) {
+        state.stopFlag = true;
+        setStatus(getT().stopping, 'warn');
+        updateUI();
+      } else {
+        startBatchFetch();
+      }
+    };
+
+    hubBtn = document.createElement('button');
+    hubBtn.style.cssText = 'flex:1.15;padding:7px 10px;border:none;border-radius:8px;background:#7c3aed;color:#fff;cursor:pointer;font-weight:600;font-size:12px;';
+    hubBtn.onclick = sendToHub;
+
+    btnRow1.append(runBtn, hubBtn);
+
+    moreToggleBtn = document.createElement('button');
+    moreToggleBtn.style.cssText = 'background:transparent;border:none;color:#94a3b8;cursor:pointer;font-size:11px;text-align:left;padding:2px 0;';
+    moreToggleBtn.onclick = () => {
+      state.showMore = !state.showMore;
+      moreDrawer.style.display = state.showMore ? 'flex' : 'none';
+      updateUI();
+    };
+
+    moreDrawer = document.createElement('div');
+    moreDrawer.style.cssText = 'display:none;flex-direction:column;gap:7px;padding-top:7px;border-top:1px solid rgba(255,255,255,0.1);';
 
     batchInput = document.createElement('input');
     batchInput.type = 'number';
     batchInput.min = '0';
     batchInput.step = '5';
     batchInput.value = String(state.opts.embedBatch);
-    batchInput.style.cssText = 'width:42px;padding:1px 3px;font-size:11px;border:1px solid #555;border-radius:4px;background:#2a2c33;color:#eee;text-align:center;';
+    batchInput.style.cssText = 'width:46px;padding:2px 4px;font-size:11px;border:1px solid #475569;border-radius:5px;background:#1e2430;color:#eee;text-align:center;';
     batchInput.onchange = () => {
       const v = parseInt(batchInput.value, 10);
       state.opts.embedBatch = Number.isFinite(v) && v >= 0 ? v : 0;
@@ -1739,44 +1877,18 @@
     const embedCb = makeCheckbox('', 'hydrate');
     embedLabelNode = embedCb.span;
     batchLabelNode = document.createElement('span');
+    batchLabelNode.style.cssText = 'font-size:11px;color:#94a3b8;';
 
-    const embedWrap = document.createElement('span');
-    embedWrap.style.cssText = 'display:inline-flex;align-items:center;gap:3px;font-size:11px;white-space:nowrap;';
+    const embedWrap = document.createElement('div');
+    embedWrap.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;';
     embedWrap.append(embedCb.lbl, batchLabelNode, batchInput);
-
-    optRow.append(
-      makeCheckbox('Posts', 'posts').lbl,
-      makeCheckbox('Reels', 'reels').lbl,
-      makeCheckbox('Tagged', 'tagged').lbl,
-      embedWrap
-    );
-
-    const btnRow1 = document.createElement('div');
-    btnRow1.style.cssText = 'display:flex;gap:6px;';
-
-    runBtn = document.createElement('button');
-    runBtn.style.cssText = 'flex:1.2;padding:5px 8px;border:none;border-radius:6px;background:#0095f6;color:#fff;cursor:pointer;font-weight:600;';
-    runBtn.onclick = () => {
-      if (state.running) {
-        state.stopFlag = true;
-        setStatus(getT().stopping);
-        updateUI();
-      } else {
-        startBatchFetch();
-      }
-    };
-
-    hubBtn = document.createElement('button');
-    hubBtn.style.cssText = 'flex:1.1;padding:5px 8px;border:none;border-radius:6px;background:#7c3aed;color:#fff;cursor:pointer;font-weight:600;';
-    hubBtn.onclick = sendToHub;
-
-    exportBtn = document.createElement('button');
-    exportBtn.style.cssText = 'flex:1;padding:5px 8px;border:none;border-radius:6px;background:#2e7d32;color:#fff;cursor:pointer;font-weight:600;';
-    exportBtn.onclick = exportManifest;
-    btnRow1.append(runBtn, hubBtn, exportBtn);
 
     const btnRow2 = document.createElement('div');
     btnRow2.style.cssText = 'display:flex;gap:6px;';
+
+    exportBtn = document.createElement('button');
+    exportBtn.style.cssText = 'flex:1;padding:5px 6px;border:none;border-radius:6px;background:#15803d;color:#fff;cursor:pointer;font-size:11px;font-weight:600;';
+    exportBtn.onclick = exportManifest;
 
     fileInput = document.createElement('input');
     fileInput.type = 'file';
@@ -1788,23 +1900,34 @@
     };
 
     importBtn = document.createElement('button');
-    importBtn.style.cssText = 'flex:1;padding:4px 8px;border:none;border-radius:6px;background:#3a3d46;color:#eee;cursor:pointer;font-size:11px;';
+    importBtn.style.cssText = 'flex:1;padding:5px 6px;border:none;border-radius:6px;background:#334155;color:#e2e8f0;cursor:pointer;font-size:11px;';
     importBtn.onclick = () => fileInput.click();
 
     clearBtn = document.createElement('button');
-    clearBtn.style.cssText = 'flex:1;padding:4px 8px;border:none;border-radius:6px;background:#444;color:#eee;cursor:pointer;font-size:11px;';
+    clearBtn.style.cssText = 'flex:0.85;padding:5px 6px;border:none;border-radius:6px;background:#3f3f46;color:#e4e4e7;cursor:pointer;font-size:11px;';
     clearBtn.onclick = async () => {
+      state.stopFlag = true;
       for (const b of BUCKETS) state[b].clear();
+      for (const k of ['posts', 'reels', 'tagged']) {
+        const tpl = state.gqlTemplates[k];
+        if (tpl) {
+          tpl.lastCursor = null;
+          tpl.hasNextPage = true;
+          tpl.restartFromStart = true;
+          tpl.fullSweepDone = false;
+        }
+      }
       if (state.username) await idbDelete(state.username);
-      setStatus(getT().cleared);
+      setStatus(getT().cleared, 'info');
       updateUI();
     };
-    btnRow2.append(importBtn, clearBtn);
+    btnRow2.append(exportBtn, importBtn, clearBtn);
 
-    statusEl = document.createElement('div');
-    statusEl.style.cssText = 'font-size:11px;color:#8cc8ff;word-break:break-word;';
+    tplEl = document.createElement('div');
+    tplEl.style.cssText = 'font-size:10px;color:#64748b;font-family:ui-monospace,SFMono-Regular,monospace;';
 
-    bodyWrap.append(countEl, tplEl, optRow, btnRow1, btnRow2, statusEl, fileInput);
+    moreDrawer.append(embedWrap, btnRow2, tplEl);
+    bodyWrap.append(statusEl, countEl, optRow, btnRow1, moreToggleBtn, moreDrawer, fileInput);
     uiBox.append(headRow, bodyWrap);
     document.body.appendChild(uiBox);
     updateUI();
@@ -1815,67 +1938,76 @@
     if (!titleEl) return;
     const t = getT();
     const user = state.username || getUsernameFromPath() || '—';
-    const merged = mergeBuckets();
+    const merged = mergeBuckets(true);
     let mediaCount = 0;
-    let pendingEmbed = 0;
-    let unavailEmbed = 0;
     for (const p of merged.values()) {
       mediaCount += p.media.length;
-      for (const m of p.media) {
-        if (m.missing_url) {
-          if (m.embed_unavailable) unavailEmbed++;
-          else pendingEmbed++;
-        }
-      }
     }
 
-    const pTotal = state.expectedPostCount !== null ? `/${state.expectedPostCount}` : '';
-    const extraParts = [];
-    if (pendingEmbed > 0) extraParts.push(t.pendingEmbed(pendingEmbed));
-    if (unavailEmbed > 0) extraParts.push(t.onlyYtdlp(unavailEmbed));
-    const extraStr = extraParts.length > 0 ? ` (${extraParts.join(' ')})` : '';
-    titleEl.textContent = t.titleMeta(user, merged.size, mediaCount, extraStr);
-    countEl.textContent = `P:${state.posts.size}${pTotal} R:${state.reels.size} T:${state.tagged.size} S:${state.stories.size}`;
+    titleEl.textContent = `@${user}`;
+    summaryPillEl.textContent = t.summaryPill(merged.size, mediaCount);
 
-    const tp = state.gqlTemplates.posts ? (state.gqlTemplates.posts.hasNextPage ? '✓' : t.tplDone) : '-';
-    const tr = state.gqlTemplates.reels ? (state.gqlTemplates.reels.hasNextPage ? '✓' : t.tplDone) : '-';
-    const tt = state.gqlTemplates.tagged ? (state.gqlTemplates.tagged.hasNextPage ? '✓' : t.tplDone) : '-';
+    const pTotal = state.expectedPostCount !== null ? `/${state.expectedPostCount}` : '';
+    const pillItems = [
+      { txt: `${t.statPosts} ${state.posts.size}${pTotal}`, on: !!state.opts.posts },
+      { txt: `${t.statReels} ${state.reels.size}`, on: !!state.opts.reels },
+      { txt: `${t.statTagged} ${state.tagged.size}`, on: !!state.opts.tagged },
+    ];
+    if (state.stories.size > 0) pillItems.push({ txt: `${t.statStories} ${state.stories.size}`, on: true });
+    countEl.innerHTML = pillItems
+      .map(({ txt, on }) =>
+        `<span style="background:#1e232e;border:1px ${on ? 'solid #2e3545' : 'dashed #334155'};padding:2px 7px;border-radius:6px;opacity:${on ? '1' : '0.45'};">${txt}</span>`
+      )
+      .join('');
+
+    const fmtTpl = (tpl) => (!tpl ? '-' : tpl.restartFromStart ? '⟳' : tpl.hasNextPage ? '✓' : t.tplDone);
+    const tp = fmtTpl(state.gqlTemplates.posts);
+    const tr = fmtTpl(state.gqlTemplates.reels);
+    const tt = fmtTpl(state.gqlTemplates.tagged);
     tplEl.textContent = t.tplLine(tp, tr, tt, state.gqlSeenCount, state.userId || t.uidPending);
 
     if (langBtn) {
-      langBtn.textContent = state.lang === 'zh' ? 'EN' : '中';
+      langBtn.textContent = state.lang === 'zh' ? 'EN' : '中文';
       langBtn.title = t.toggleLangTitle;
     }
     if (minBtn) minBtn.title = t.collapseTitle;
+    if (optPostsSpan) optPostsSpan.textContent = t.statPosts;
+    if (optReelsSpan) optReelsSpan.textContent = t.statReels;
+    if (optTaggedSpan) optTaggedSpan.textContent = t.statTagged;
     if (embedLabelNode) embedLabelNode.textContent = t.embedLabel;
     if (batchLabelNode) batchLabelNode.textContent = t.batchLabel;
     if (batchInput) batchInput.title = t.batchTitle;
     if (hubBtn) hubBtn.textContent = t.btnSendHub;
+    if (moreToggleBtn) moreToggleBtn.textContent = state.showMore ? t.moreOpen : t.moreClosed;
     if (exportBtn) exportBtn.textContent = t.btnExport;
     if (importBtn) importBtn.textContent = t.btnImport;
     if (clearBtn) clearBtn.textContent = t.btnClear;
 
     const remSec = getRemainingCooldownSec();
+    const hasAnyTpl = !!(state.gqlTemplates.posts || state.gqlTemplates.reels || state.gqlTemplates.tagged);
     if (!state.running && remSec > 0) {
       statusEl.textContent = t.cooldownMsg(remSec);
-      statusEl.style.color = '#ffb74d';
+      applyStatusStyle(statusEl, 'warn');
+    } else if (!state.running && !hasAnyTpl && state.statusText === t.ready) {
+      statusEl.textContent = t.hintScroll;
+      applyStatusStyle(statusEl, 'info');
     } else {
       statusEl.textContent = state.statusText;
-      statusEl.style.color = '#8cc8ff';
+      applyStatusStyle(statusEl, state.statusTone || 'info');
     }
 
     if (runBtn) {
       if (state.running) {
         runBtn.textContent = t.btnStop;
-        runBtn.style.background = '#d32f2f';
+        runBtn.style.background = '#dc2626';
         runBtn.disabled = false;
       } else if (remSec > 0) {
         runBtn.textContent = t.cooldownBtn(remSec);
-        runBtn.style.background = '#616161';
+        runBtn.style.background = '#52525b';
         runBtn.disabled = true;
       } else {
-        runBtn.textContent = t.btnRun;
-        runBtn.style.background = '#0095f6';
+        runBtn.textContent = t.btnRunStep;
+        runBtn.style.background = '#2563eb';
         runBtn.disabled = false;
       }
     }

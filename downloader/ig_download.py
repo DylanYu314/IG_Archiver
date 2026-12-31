@@ -79,7 +79,8 @@ I18N = {
         "ytdlp_item": "\n[{i}/{total}] yt-dlp: {code}",
         "ytdlp_429": "\n[熔断] 检测到 429 限流（{code}），已停止队列；冷却后重跑同一命令即可续传。",
         "ytdlp_login": "\n[熔断] 被登录墙拦截（{code}），已停止队列；可稍后加 --cookies-from-browser 重试。",
-        "ytdlp_fail": "\n[失败] {code}（退出码 {rc}），已停止本批。",
+        "ytdlp_mixed_ok": "[图文混排] {code}：视频已下载完成（其中的图片已由直链处理）。",
+        "ytdlp_fail": "\n[跳过失败项] {code}（退出码 {rc}），继续下一条。",
         "waiting": "等待 {s:.1f}s...",
         "failed_header": "\n失败直链清单（如提示 HTTP 403/410 通常是链接过期，回油猴重导 JSON 即可）：",
         "failed_more": "  ... 以及另外 {n} 条",
@@ -115,7 +116,8 @@ I18N = {
         "ytdlp_item": "\n[{i}/{total}] yt-dlp: {code}",
         "ytdlp_429": "\n[Circuit Breaker] HTTP 429 rate-limit detected ({code}). Queue stopped; re-run later to resume.",
         "ytdlp_login": "\n[Circuit Breaker] Login wall detected ({code}). Queue stopped; retry later with --cookies-from-browser.",
-        "ytdlp_fail": "\n[Failed] {code} (exit code {rc}). Stopping this batch.",
+        "ytdlp_mixed_ok": "[Mixed Carousel] {code}: videos downloaded (image slides already handled by CDN).",
+        "ytdlp_fail": "\n[Skipped failed item] {code} (exit code {rc}), continuing to next item.",
         "waiting": "Waiting {s:.1f}s...",
         "failed_header": "\nFailed direct URLs (HTTP 403/410 usually means expired links; re-export manifest from the userscript):",
         "failed_more": "  ... and {n} more",
@@ -289,6 +291,8 @@ def build_tasks(
                 continue
 
         for idx, item in enumerate(media_list, start=1):
+            if item.get("selected") is False:
+                continue
             mtype = item.get("type", "image")
             base_name = f"{stem}_{idx}" if multi else stem
             is_embed_vid = mtype == "video" and item.get("source") == "embed"
@@ -434,6 +438,7 @@ def run_ytdlp_reels(manifest_path: Path, username: str, reel_items, args, msg):
         cmd = [
             "yt-dlp",
             "--no-playlist",
+            "--no-progress",
             "--retries",
             "2",
             "--sleep-requests",
@@ -475,10 +480,31 @@ def run_ytdlp_reels(manifest_path: Path, username: str, reel_items, args, msg):
             ):
                 print(msg["ytdlp_login"].format(code=code))
                 return ok, skipped, len(pending) - ok
-            print(msg["ytdlp_fail"].format(code=code, rc=res.returncode))
-            return ok, skipped, len(pending) - ok
 
-        ok += 1
+            error_lines = [
+                ln.strip()
+                for ln in combined.splitlines()
+                if ln.strip().startswith("error:")
+            ]
+            only_no_video = bool(error_lines) and all(
+                "no video formats found" in ln for ln in error_lines
+            )
+            if only_no_video:
+                print(msg["ytdlp_mixed_ok"].format(code=code))
+                try:
+                    existing_ids = load_archive_ids(archive_file)
+                    if code not in existing_ids:
+                        with open(archive_file, "a", encoding="utf-8") as af:
+                            af.write(f"instagram {code}\n")
+                except Exception:
+                    pass
+                ok += 1
+            else:
+                print(msg["ytdlp_fail"].format(code=code, rc=res.returncode))
+                continue
+
+        if res.returncode == 0:
+            ok += 1
         already = (
             "has already been recorded in the archive" in combined
             or "has already been downloaded" in combined
