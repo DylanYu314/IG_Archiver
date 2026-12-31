@@ -1,8 +1,8 @@
 <div align="center">
 
-# 📸 IG Manifest Archiver
+# 📦 Media Manifest Archiver
 
-**Local-first social media archiving: capture in your real browser → pick visually in a local Control Hub → download in full quality.**
+**Local-first social media archiving for Instagram & X / Twitter (Pinterest next): capture in your real browser → pick visually in a local Control Hub → archive in full quality.**
 
 ![Bilingual](https://img.shields.io/badge/UI-EN%20%7C%20中文-blue?style=flat-square)
 ![Local First](https://img.shields.io/badge/Privacy-100%25%20Local-success?style=flat-square)
@@ -20,23 +20,26 @@
 
 ## ⚡ How It Works
 
-Instead of sending links or cookies to a third-party website (or logging into a suspicious embedded browser), this toolkit keeps capture inside your everyday browser and runs everything else locally on `127.0.0.1`:
+Instead of sending links or cookies to a third-party website (or logging into an embedded browser), this toolkit keeps capture inside your everyday browser and runs everything else locally on `127.0.0.1:18765`:
 
 ```text
-  [1] Capture (Real Browser)            [2] Pick & Configure (Local Hub)       [3] Download (Local Engine)
-  userscript/ig-archiver.user.js    →   http://127.0.0.1:18765 (serve.py)  →   downloader/ig_download.py
-  • Passive GraphQL capture             • Visual grid + expanded carousels     • Concurrent CDN downloads
-  • IndexedDB + 429 protection          • Per-slide photo/video selection      • Smart deduplication & resume
-  • One-click "Send to Hub"             • Toggles for all options + live log   • yt-dlp + ffmpeg 1080p HD
+  [1] Capture (Real Browser)               [2] Pick & Configure (Local Hub)         [3] Archive (Local Engines)
+  userscript/ig-archiver.user.js (IG)  →   http://127.0.0.1:18765 (serve.py)   →   downloader/ig_download.py (IG/)
+  userscript/x-archiver.user.js  (X)       • Multi-platform visual Hub UI           downloader/x_download.py  (X/)
+  • Passive GraphQL/REST capture           • Per-slide & per-category filters       • Concurrent CDN + yt-dlp/ffmpeg
+  • IndexedDB + 429 circuit breaker        • Persistent background jobs & retry     • Disk-truth dedup & resume
+  • One-click "Send to Hub"                • Local userscript 1-click installer     • Markdown + offline HTML reader
 ```
 
 | Component | Purpose | Requirements |
 | :--- | :--- | :--- |
 | **`start.bat` / `start.sh`** | Environment checker & one-click Local Control Hub launcher | Windows / macOS / Linux |
-| **`userscript/ig-archiver.user.js`** | Captures profile manifests in your logged-in browser (`v2.9.1`) | Desktop browser + Tampermonkey |
-| **`downloader/serve.py`** | Local-only (`127.0.0.1:18765`) bridge server (zero external Python deps) | Python 3.10+ |
-| **`picker/index.html`** | Control Hub UI (also works standalone offline via file drag-and-drop) | Any modern browser |
-| **`downloader/ig_download.py`** | Concurrent CDN + `yt-dlp` / `ffmpeg` download engine | Python 3.10+ (`yt-dlp` & `ffmpeg` for 1080p HD) |
+| **`userscript/ig-archiver.user.js`** | Instagram Profile (`Posts/Reels/Tagged/Stories`) & isolated `Saves` capture (`v2.12.1`) | Desktop browser + Tampermonkey |
+| **`userscript/x-archiver.user.js`** | X / Twitter Profile (`Posts/Replies/Reposts/Articles/Media`) & `History` (`Bookmarks`/`Likes`) capture (`v1.3.0`) | Desktop browser + Tampermonkey |
+| **`downloader/serve.py`** | Local-only (`127.0.0.1:18765`) multi-platform Hub server (`v3.1`, stdlib only) | Python 3.10+ |
+| **`picker/index.html`** | Multi-platform Control Hub UI (also works offline via file drag-and-drop) | Any modern browser |
+| **`downloader/ig_download.py`** | Instagram concurrent CDN + `yt-dlp`/`ffmpeg` engine + `captions.md` (`downloader/IG/<user>/`) | Python 3.10+ (`yt-dlp` & `ffmpeg` for 1080p HD) |
+| **`downloader/x_download.py`** | X / Twitter multi-res media + `timeline.md` + Grid/Timeline offline `timeline.html` + X Articles reader (`downloader/X/<user>/`) | Python 3.10+ (optional `yt-dlp` for livestreams) |
 
 ---
 
@@ -49,25 +52,19 @@ Instead of sending links or cookies to a third-party website (or logging into a 
    * Open `chrome://extensions` (or `edge://extensions` / `brave://extensions`).
    * Find **Tampermonkey** → click **Details**.
    * Turn **ON** **Allow User Scripts** (or **Developer mode** on older Chromium builds).
-   * *Without this toggle, the script cannot run on Instagram.*
 
-### Step 2: One-Click Install the Userscript
+### Step 2: One-Click Install the Userscripts
 
-[![Install Userscript](https://img.shields.io/badge/Tampermonkey-One--Click%20Install-00485B?style=for-the-badge&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js)
+[![Install IG Userscript](https://img.shields.io/badge/Tampermonkey-Install%20IG%20Script-00485B?style=for-the-badge&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js)
+[![Install X Userscript](https://img.shields.io/badge/Tampermonkey-Install%20X%20Script-0284c7?style=for-the-badge&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/x-archiver.user.js)
 
-Click the button above and confirm **Install / Update** in Tampermonkey. Auto-updates are configured via `@updateURL` / `@downloadURL`.
-
-<details>
-<summary>Manual install fallback</summary>
-
-1. Open `userscript/ig-archiver.user.js` → click **Raw** → copy all.
-2. Tampermonkey toolbar icon → **Create a new script...** → paste → `Ctrl+S` / `Cmd+S`.
-</details>
+> [!TIP]
+> **Local instant install/update (no GitHub push needed):** When the Local Control Hub (`start.bat` / `start.sh`) is running, click **`🧩 Install/Update Script...`** in the Hub header (or on the welcome screen) to install/update directly from your local `userscript/*.user.js` files.
 
 ### Step 3: Install Python, `yt-dlp`, and `ffmpeg`
 
 > [!NOTE]
-> **Python 3.10+** alone is enough to run the Local Control Hub and download photos / 720p Embed MP4s. Install **`yt-dlp`** and **`ffmpeg`** to unlock **1080p HD Reels** and embed-blocked videos.
+> **Python 3.10+** alone is enough to run the Local Control Hub and download Instagram photos, X images/videos, Markdown, and offline HTML archives. Install **`yt-dlp`** and **`ffmpeg`** to unlock **1080p HD Instagram Reels** and X livestreams.
 
 <details>
 <summary><b>🪟 Windows (PowerShell)</b></summary>
@@ -105,100 +102,109 @@ pip install -U yt-dlp
 * **Windows:** Double-click **`start.bat`** and press Enter (`[1] Start Local Control Hub`).
 * **macOS / Linux:** Run **`./start.sh`** and press Enter.
 
-Your browser opens **`http://127.0.0.1:18765/`** with live status pills showing `Python`, `yt-dlp`, and `ffmpeg`. Keep the terminal window open while downloading.
+Your browser opens **`http://127.0.0.1:18765/`** showing `Python`, `yt-dlp`, and `ffmpeg` status pills plus one-click local userscript installers. Keep the terminal window open while downloading.
 
-### 2. Capture on Instagram
-1. Open any Instagram profile page (`https://www.instagram.com/<username>/`).
-2. A compact panel appears in the bottom-right corner with a top status banner:
-   * Click the tabs you want (**Posts**, **Reels**, **Tagged**) and scroll slightly once if prompted so the script captures each tab's pagination template.
-   * Check only the categories you want to include (**unchecked categories are excluded when sending/exporting**).
-3. Click **`1. Fetch Posts`** (`1. 抓取内容`) and wait for it to finish. Progress is saved automatically in IndexedDB.
-4. Click **`2. Send to Hub`** (`2. 发送到总控台`).
-   * *First time only:* Tampermonkey will ask permission to connect to `127.0.0.1` — click **Always allow domain**.
+### 2. Capture in Your Browser
 
-### 3. Pick & Download in the Hub
-1. The Hub tab opens automatically with your captured media loaded.
-2. **Carousel picking:** Multi-item posts are expanded side-by-side with color-coded **`Same Post 1/N`** strips so you can uncheck individual slides or toggle an entire post at once. Switch to **Grouped by Post** anytime if you prefer a compact grid.
-3. Click any thumbnail to preview full-size media or select/unselect individual slides inside the modal.
-4. Choose your download options:
-   * **Prefer 1080p HD Video:** Uses `yt-dlp` + `ffmpeg` for 1080p DASH streams instead of 720p Embed MP4s.
-   * **Sort into Subfolders:** Organizes files into `posts/`, `reels/`, `tagged/`, and `stories/` subfolders inside `downloader/<username>/`.
-   * **⚙ Advanced:** `Dry Run`, stage filter (`Everything` / `Direct` / `HD Video`), video batch cap, and optional browser cookies.
-5. Click **`Download (N files)`** to watch live progress, then click **`Open Folder`** when finished.
+#### 📸 Instagram (`instagram.com/<username>/` or `/saved/`)
+1. Open any profile page (Card 1: **Profile**) or open a specific saved collection / All Posts (Card 2: **Saves**).
+2. Click the tabs you want (**Posts**, **Reels**, **Tagged**) and scroll slightly if prompted.
+3. Click **`1. Fetch Profile`** / **`1. Fetch Saves`** → wait for completion → click **`2. Send to Hub`**.
+
+#### 𝕏 X / Twitter (`x.com/<username>` or `x.com/i/history`)
+1. **Profile (Card 1):** Choose mutually-exclusive categories (**Posts**, **Replies**, **Reposts**, **Articles**) and optional media filters (**Photos**, **Videos**, **Live**, **Media-only**). Open any checked tab once if prompted so its pagination template is captured.
+   * **X Articles full text:** Clicking **`1. Fetch Profile`** automatically enables X's rich content state toggle to capture full Draft.js headings, paragraphs, quotes, code blocks, covers, and inline media in one sweep.
+   * **Quoted media:** Media inside quoted posts is captured cleanly with a `Quoted Media` tag and never pollutes your own-media count.
+2. **Bookmarks & Likes (Card 2):** Open **`History`** in X's left sidebar (`x.com/i/history` for **Bookmarks**, `x.com/i/history/likes` for **Likes**; legacy `/i/bookmarks` is also supported) → click **`1. Fetch Bookmarks`** / **`1. Fetch Likes`** → **`2. Send to Hub`**.
+
+### 3. Pick & Archive in the Hub
+* **Instagram** (`downloader/IG/<username>/`): expanded per-slide carousel picking, `Prefer 1080p HD Video`, `Sort into Subfolders` (`posts/`, `reels/`, `tagged/`, `saved/<collection>/`, `stories/`), and `Export Captions (captions.md)`.
+* **X / Twitter** (`downloader/X/<username>/`):
+  * Separate tabs with exact counts: **All**, **Original Posts**, **Replies**, **Reposts**, **Quotes**, **Own Media** *(excludes reposts)*, **Articles**, **Saves/Likes**.
+  * Choose **Export Mode** (`Posts + Offline HTML Reader` / `Posts + Markdown` / `Media Only`), **Image Size** (`orig` / `large` / `medium`), **Video Quality** (`Best` / `≤720p` / `≤480p`), and **Sort into Subfolders** (`posts/`, `replies/`, `reposts/`, `quotes/`, `livestreams/`, `articles/`, `bookmarks/`, `likes/`).
+  * **Offline `timeline.html` reader:** Dual **Grid View** (with fullscreen lightbox & keyboard navigation) ↔ **Timeline View** (preserving natural aspect ratios), category filters, month jump dropdown, and instant search.
+  * **Offline X Articles:** Each article is saved in `articles/YYYY-MM-DD_<id>_<title>/` with `article.md`, `index.html`, and `./assets/`.
 
 ---
 
 ## 💻 Offline CLI Mode
 
-Prefer running manually without the Hub server? Open the **`▸ More options`** drawer in the Instagram panel and click **Export JSON**, optionally filter it by double-clicking **`picker/index.html`**, and run:
+Open **`▸ More options`** in either userscript to export JSON manually, optionally filter via **`picker/index.html`**, and run:
 
 ```bash
 cd downloader
-python ig_download.py "username_manifest.json" --dry-run
-python ig_download.py "username_manifest.json" --split-folders
+# Instagram
+python ig_download.py "username_manifest.json" --split-folders --save-captions
+
+# X / Twitter
+python x_download.py "x_username_manifest.json" --export-mode html --image-size orig --video-quality best --split-folders
 ```
 
 <details>
-<summary><b>🎛️ Full CLI Reference</b></summary>
+<summary><b>🎛️ CLI Flags Reference (ig_download.py & x_download.py)</b></summary>
 
+**Instagram (`ig_download.py`):**
 | Flag | Default | Description |
 | :--- | :---: | :--- |
 | `--only {all,direct,reels}` | `all` | Run both stages (`all`), CDN direct URLs only (`direct`), or `yt-dlp` queue only (`reels`) |
-| `--dry-run` | off | Preview pending, existing, skipped, and expiring (`oe=`) URLs without downloading |
 | `--prefer-ytdlp-video` | off | Upgrade `720p` Embed MP4 URLs to **1080p HD** via `yt-dlp` + `ffmpeg` |
-| `--split-folders` | off | Sort media into `posts/`, `reels/`, `tagged/`, and `stories/` subfolders |
-| `--workers N` | `6` | Concurrent worker threads for CDN direct downloads |
-| `--reel-batch N` | `0` (all) | Cap `yt-dlp` items per run (safer for large accounts) |
-| `--reel-min-delay S` / `--reel-max-delay S` | `1.0` / `3.0` | Random pause (seconds) between `yt-dlp` downloads |
-| `--sleep-requests S` | `1.0` | Value passed to `yt-dlp --sleep-requests` |
-| `--cookies-from-browser NAME` | none | Pass browser cookies to `yt-dlp` (`chrome`, `edge`, `firefox`, `brave`) for login-gated Reels |
-| `--compat-jpg` | off | Save all images with `.jpg` extension |
-| `--lang {en,zh}` | auto | Force CLI output language |
+| `--split-folders` | off | Sort into `posts/`, `reels/`, `tagged/`, `saved/<collection>/`, `stories/` |
+| `--save-captions` | off | Write `captions.md` with relative local media links |
+| `--dry-run` / `--force` / `--only-codes` | off | Preview, force overwrite, or target specific shortcodes |
+| `--workers N` / `--reel-batch N` | `6` / `0` | Concurrency and `yt-dlp` batch limit |
+| `--cookies-from-browser NAME` | none | Pass browser cookies (`chrome`, `edge`, `firefox`, `brave`) for login-gated Reels |
+
+**X / Twitter (`x_download.py`):**
+| Flag | Default | Description |
+| :--- | :---: | :--- |
+| `--export-mode {media,markdown,html}` | `html` | Media only, Markdown (`timeline.md` + `article.md`), or full offline HTML readers |
+| `--image-size {orig,large,medium}` | `orig` | Select X image resolution tier |
+| `--video-quality {best,720p,480p}` | `best` | Select max MP4 variant quality directly from captured variants |
+| `--split-folders` | off | Sort into `posts/`, `replies/`, `reposts/`, `quotes/`, `livestreams/`, `articles/`, `bookmarks/`, `likes/` |
+| `--dry-run` / `--force` / `--only-codes` | off | Preview, force overwrite, or retry specific tweet IDs |
+| `--workers N` / `--out-dir PATH` | `6` / default | Concurrency and optional custom output directory |
 
 </details>
 
 ---
 
-## 🎞️ Quality Tiers & Rate Limits
+## 🧪 Automated Tests
 
-| Source | Typical Quality | Needs `ffmpeg`? | Best For |
-| :--- | :--- | :---: | :--- |
-| **CDN Images** | Up to **1440px** (highest candidate) | No | Feed posts, carousels, covers |
-| **Embed MP4** (`/embed/captioned/`) | Usually **720p** progressive MP4 | No | Fast inline preview & lightweight saves |
-| **`yt-dlp` + `ffmpeg`** | Up to **1080p** DASH *(Instagram cap)* | Yes | Highest quality & embed-blocked Reels |
+Zero external test dependencies—run the full suite (Python downloaders, `serve.py` HTTP/CORS/routing, Hub UI DOM/I18N/Node checks, and X userscript parser/isolation tests) with:
 
-> [!WARNING]
-> **HTTP 429 Rate Limiting:** Both the userscript and `ig_download.py` automatically respect `Retry-After`, apply random jitter, and trip a circuit breaker on `429` / login walls. Existing files and `*_ytdlp_archive.txt` entries are skipped automatically when you resume later.
+```bash
+python -m unittest discover -s tests -p "test_*.py" -v
+```
 
 ---
 
 ## ❓ Troubleshooting & FAQ
 
 <details>
-<summary><b>The floating panel does not appear on Instagram</b></summary>
+<summary><b>The floating panel does not appear</b></summary>
 
-1. Verify you are on a profile URL (`instagram.com/<username>/`).
+1. Verify you are on a supported page (Instagram profile/saved, X profile or `x.com/i/history` Bookmarks/Likes).
 2. In Chrome/Brave/Edge, open `chrome://extensions` → Tampermonkey **Details** → enable **Allow User Scripts**.
 3. Hard-refresh the page (`Ctrl+Shift+R` / `Cmd+Shift+R`).
 </details>
 
 <details>
-<summary><b>"Local Hub not running" when clicking Send to Hub</b></summary>
+<summary><b>"Local Hub not running" or outdated server warning</b></summary>
 
-1. Make sure `start.bat` / `start.sh` (option `[1]`) is still running in its terminal window.
+1. Close any older Hub terminal window and relaunch `start.bat` / `start.sh` (option `[1]`).
 2. If you previously denied Tampermonkey's `@connect 127.0.0.1` prompt, re-enable `127.0.0.1` under Tampermonkey Dashboard → Script → Settings → XHR Security.
 </details>
 
 <details>
-<summary><b>Downloads fail with HTTP 403 / 410</b></summary>
+<summary><b>Why does the profile header count exceed captured posts?</b></summary>
 
-Signed Instagram CDN links expire quickly (`oe=` query parameter). Click **Send to Hub** again from the open Instagram tab to push fresh URLs—already downloaded files are skipped automatically.
+Both Instagram and X keep cached header counters that include deleted, suspended, private, or restricted targets (especially reposted tweets whose original author deleted or locked their account). When pagination reaches the platform's final page, the panel transparently displays this gap—you have captured 100% of all accessible items.
 </details>
 
 <details>
-<summary><b>Mixed photo + video carousels in yt-dlp</b></summary>
+<summary><b>Deleting local files and re-downloading</b></summary>
 
-Handled automatically: `ig_download.py` downloads image slides directly via CDN and recognizes `yt-dlp`'s harmless `"No video formats found"` messages on image slides inside mixed carousels without aborting the rest of the queue.
+Both `ig_download.py` and `x_download.py` use **disk-truth deduplication**: existing non-empty files are skipped automatically, and if you delete any file or folder locally, re-running immediately restores only what is missing.
 </details>
 
 ---
@@ -209,10 +215,16 @@ Handled automatically: `ig_download.py` downloads image slides directly via CDN 
 IG_Archiver/
 ├── start.bat                        # Windows env check & Local Control Hub launcher
 ├── start.sh                         # macOS/Linux env check & Hub launcher
-├── userscript/ig-archiver.user.js   # Browser capture, IndexedDB, Send to Hub, EN/中文 UI
-├── picker/index.html                # Local Control Hub & offline visual picker, EN/中文 UI
-├── downloader/serve.py              # Local-only (127.0.0.1) bridge server (stdlib only)
-├── downloader/ig_download.py        # Concurrent CDN + yt-dlp engine, EN/中文 CLI
+├── userscript/
+│   ├── ig-archiver.user.js          # Instagram capture (v2.12.1)
+│   └── x-archiver.user.js           # X / Twitter capture (v1.3.0)
+├── picker/
+│   └── index.html                   # Multi-platform Local Control Hub & offline picker
+├── downloader/
+│   ├── serve.py                     # Local-only (127.0.0.1) Hub server (v3.1, stdlib only)
+│   ├── ig_download.py               # Instagram CDN + yt-dlp engine -> downloader/IG/<user>/
+│   └── x_download.py                # X / Twitter media + MD/HTML archiver -> downloader/X/<user>/
+├── tests/                           # Automated unit & integration test suite + fixtures
 ├── ROADMAP.md                       # Milestone plan (M0 → M4)
 └── LICENSE                          # MIT
 ```

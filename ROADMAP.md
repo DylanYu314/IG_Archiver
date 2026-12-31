@@ -13,7 +13,7 @@ Instead of embedding a brand-new browser inside a desktop app (which forces re-l
 | Component | Replaces Old Steps | Responsibility |
 | :--- | :--- | :--- |
 | **Minimal Browser Extension** *(Userscripts during M0–M3 → MV3 Extension in M4)* | **Steps 2–5** *(Tampermonkey setup, script pasting, manual JSON export)* | Runs inside the user's real, logged-in browser (lowest risk of login walls/CAPTCHAs). Handles passive capture, paginated fetching, 429 cooldowns, and one-click **Send to Hub**. |
-| **Local Control Hub / Desktop App** | **Steps 6–9** *(Picker import/re-export, CLI commands, reading README)* | Hosts the visual Picker (with per-slide carousel & repost filtering), exposes options as simple toggles, runs CDN / `yt-dlp` / `ffmpeg` / document exporters, streams live logs, and guides the user inline. |
+| **Local Control Hub / Desktop App** | **Steps 6–9** *(Picker import/re-export, CLI commands, reading README)* | Hosts the visual Picker (with per-slide carousel, category & repost filtering), exposes options as simple toggles, runs CDN / `yt-dlp` / `ffmpeg` / document exporters, persists background jobs across reloads, and provides live logs, diagnostics, and 1-click retry. |
 
 **How they talk:** Clicking **Send to Hub** posts the manifest to a local-only endpoint (`127.0.0.1:18765`). **Offline JSON import/export remains as a permanent fallback.**
 
@@ -25,27 +25,29 @@ Instead of embedding a brand-new browser inside a desktop app (which forces re-l
 | :--- | :---: | :--- | :--- |
 | **M0 — Baseline** | ✅ Done | Userscript (`v2.7`) + standalone `picker/index.html` + `ig_download.py` (EN/中文) | 9-step developer workflow (fully working) |
 | **M1 — Easier Setup** | ✅ Done | `@updateURL`/`@downloadURL` one-click install + `start.bat`/`start.sh` env checker | No code copy-pasting; instant check for Python, `yt-dlp`, and `ffmpeg` |
-| **M2 — Local Control Hub** | ✅ Done | `serve.py` (`127.0.0.1`) + redesigned Hub UI (`v2.9.1` userscript) + expanded carousel per-slide selection + live logs + `posts/reels/tagged/stories` subfolder sorting + mixed-carousel `yt-dlp` fix | Eliminates manual JSON juggling, terminal commands, and README switching |
-| **M2.5 — Instagram Saves & Text** | 🚧 Next | Capture personal Instagram **Saved** items & Collections (`/saved/`), optional caption/metadata export alongside media | Archive your own bookmarks/collections by folder |
-| **M3 — Multi-Platform (X & Pinterest)** | 📋 Planned | Multi-platform manifest schema (`platform`, `blocks`, `variants`, `is_repost`), Hub platform switcher, **X/Twitter** (Posts, Media, **Articles**, **Bookmarks/Saves**, repost/reply filters, Markdown + HTML layout archive, resolution selector), **Pinterest** (profiles & boards) | One unified Hub for Instagram, X, and Pinterest; isolated capture scripts per site |
+| **M2 — Local Control Hub** | ✅ Done | `serve.py` (`127.0.0.1`) + redesigned Hub UI + expanded carousel per-slide selection + live logs + `posts/reels/tagged/stories` subfolder sorting + mixed-carousel `yt-dlp` fix | Eliminates manual JSON juggling, terminal commands, and README switching |
+| **M2.5 — IG Saves, Captions & Hub Reliability** | ✅ Done | Two-card sliding UI (`Profile` ↔ `Saves`, `v2.12.1`) + physically isolated `savedBuckets` + `saved/<collection>/` sorting + `@author` naming + `captions.md` export + persistent background jobs (`serve.py v2.7`) + terminal log echo + 1-click Retry Failed + actionable error diagnostics + disk-truth `.ytdlp_index.json` deduplication + transparent IG count-gap notice | Archive personal collections cleanly without folder contamination; delete & re-download reliably; monitor/retry concurrent background jobs |
+| **M3.1 — Multi-Platform Foundation** | ✅ Done | Schema v3 (`platform`, `blocks`, `variants`, `from_quote`, `media_kind`) + `serve.py v3.1` multi-platform routing, CORS, port-conflict guard & `/userscript/*.user.js` local 1-click installer + unified `downloader/IG/`, `downloader/X/`, `downloader/Pinterest/` folders + adaptive Hub UI + automated `unittest` + Node test suite | One unified Hub ready for multiple platforms; instant local userscript updates without pushing to GitHub; zero IG regression |
+| **M3.2 — X / Twitter Full Archiver** | ✅ Done | `x-archiver.user.js v1.3.0` (strict owner filtering, mutually-exclusive `Posts / Replies / Reposts / Articles`, `Photos / Videos / Live` filters, quoted-post media extraction, automatic full X Article hydration via `withArticleRichContentState`, 2026 `History` `Bookmarks` & `Likes` support) + `x_download.py` (multi-res media, `timeline.md`, dual **Grid + Timeline** offline `timeline.html` with lightbox & natural aspect ratios, per-article `article.md` + `index.html` + `./assets/`) | Clean, accurate X archiving with zero foreign-tweet pollution, full offline Article reading, and Grid+Timeline browsing for large accounts |
+| **M3.3 — Pinterest Archiver** | 🚧 **Next** | `userscript/pinterest-archiver.user.js` + `downloader/pinterest_download.py`: capture profiles & boards, extract `originals` highest-res image/video URLs, sort into `downloader/Pinterest/<user>/<board>/` | Complete the 3-platform M3 suite inside the same Hub |
 | **M4 — Desktop App + Store Extension** | 📋 Planned | Package the Hub into a lightweight desktop app (**Tauri**) + wrap capture modules into a minimal **MV3 browser extension** published on official extension stores (**Edge Add-ons**, **Firefox AMO**, **Chrome Web Store**) while keeping **GitHub open-source** | **Zero Tampermonkey, zero terminal, store auto-updates, real browser login state** |
 
 ---
 
-## 🧩 Planned Feature Matrix (M2.5 → M3)
+## 🧩 Platform Feature Matrix (Current → M3.3)
 
-| Platform | Target Content | Planned Export Modes & Filters |
-| :--- | :--- | :--- |
-| **Instagram** | Profiles (`Posts`, `Reels`, `Tagged`, `Stories`) + **Personal Saved / Collections** | Media-only or media + caption metadata; per-slide carousel picking; subfolder sorting by category or collection |
-| **X / Twitter** | Profiles (`Posts`, `Media`, **Articles**) + **Personal Bookmarks (Saves)** | • **Export mode:** Media-only vs. Full Post/Article (`Markdown + local assets` + optional self-contained offline `HTML` reader preserving layout & playable video)<br>• **Filters:** Toggle Reposts (Retweets), Replies, and Quotes at both capture and Hub stages<br>• **Resolution:** Choose image size (`orig` / `large` / `medium`) and video quality tier (highest bitrate / 720p / compact) |
-| **Pinterest** | Profiles & Public/Personal Boards | Highest-resolution `originals` images/videos; sort into folders by board name |
+| Platform | Status | Target Content | Export Modes & Filters |
+| :--- | :---: | :--- | :--- |
+| **Instagram** | ✅ Shipped (M2.5 / M3.1) | Profiles (`Posts`, `Reels`, `Tagged`, `Stories`) + **Personal Saved Collections** | Media-only or media + `captions.md`; expanded per-slide carousel picking; `downloader/IG/<user>/` subfolder sorting; disk-truth dedup & 1-click retry |
+| **X / Twitter** | ✅ Shipped (M3.2) | Profiles (`Posts`, `Replies`, `Reposts`, **Articles**, `Photos / Videos / Livestreams`) + **History (`Bookmarks` & `Likes`)** | • **Export mode:** Media-only, Markdown (`timeline.md` + `article.md`), or offline **Grid + Timeline `timeline.html`** & per-article `index.html` reader<br>• **Filters:** Mutually-exclusive category tabs, strict owner filter, quoted-media extraction (`quotes/`), photo/video/live filters<br>• **Resolution:** Image size (`orig` / `large` / `medium`) and MP4 video tier (Best / `≤720p` / `≤480p`) |
+| **Pinterest** | 🚧 Next (M3.3) | Profiles & Public/Personal Boards | Highest-resolution `originals` images/videos; sort into `downloader/Pinterest/<user>/<board>/` |
 
 ---
 
 ## 🛠️ Required Tools by Milestone
 
-* **M1–M2 (Shipped):** GitHub Raw URLs, `start.bat`/`start.sh`, Python 3.10+ stdlib (`http.server`, `threading`, `subprocess`), HTML/CSS/JS Hub UI, `yt-dlp` + `ffmpeg`.
-* **M2.5–M3 (Multi-Platform & Rich Archiving):** Per-platform capture scripts (written as pure JS modules ready to wrap into MV3), Markdown + static HTML archive generator (Python stdlib, zero extra deps), optional `gallery-dl` backend for edge-case platforms.
+* **M1–M3.2 (Shipped):** GitHub Raw URLs + local `/userscript/` installer, `start.bat`/`start.sh`, Python 3.10+ stdlib (`http.server`, `threading`, `subprocess`), HTML/CSS/JS Hub UI & offline readers, `yt-dlp` + `ffmpeg`, Python `unittest` + Node verification harness.
+* **M3.3 (Next):** Pinterest capture userscript (pure JS modular core) + `pinterest_download.py` (Python stdlib, disk-truth dedup + `[HUB_SUMMARY]`).
 * **M4 (Desktop App + Extension):**
   * **Browser Extension (MV3):** Same real browser session, clean `MAIN`-world injection, no Tampermonkey CSP prompts. Neutral store branding (no platform trademarks) + strict minimal permissions (`127.0.0.1` + supported domains only).
   * **Desktop Shell:** **Tauri** (small binary using OS WebView) or **Electron**.
@@ -57,11 +59,12 @@ Instead of embedding a brand-new browser inside a desktop app (which forces re-l
 
 | Risk | Why It Happens | Mitigation |
 | :--- | :--- | :--- |
-| **HTTP 429 Rate Limiting** *(top risk)* | Rapid API/Embed/`yt-dlp` requests from the same account or IP | `Retry-After` backoff, random jitter, global circuit breaker, batch limits (`Batch: N`, `--reel-batch`), and resumable state (`IndexedDB` + archive files). |
+| **HTTP 429 Rate Limiting** *(top risk)* | Rapid API/Embed/`yt-dlp` requests from the same account or IP | `x-rate-limit-reset` / `Retry-After` backoff, random jitter, global circuit breaker, batch limits, resumable `IndexedDB`, and Hub **1-click Retry Failed**. |
 | **Login Walls & New-Device Checks** | Scraping outside the user's everyday browser triggers CAPTCHAs/locks | Capture stays inside the user's real browser via userscript/extension—no credentials ever enter the local app. |
-| **Rich Layout Fidelity (X Articles & Threads)** | Articles mix headings, text, quotes, inline images, and videos; PDFs break video playback and page layout | Dual archive format: clean **Markdown + `./assets/`** for longevity/notes + optional **offline HTML reader** for exact visual layout and native `<video>` playback. |
-| **Expiring CDN Links (`oe=` / signed URLs)** | Platform media URLs expire after hours | Expiry checks in `--dry-run` / Hub UI; re-sending a fresh manifest skips already-saved files. |
-| **Platform API Changes** | Instagram, X, and Pinterest periodically rotate `doc_id`s and GraphQL schemas | Passive request sniffing + isolated capture module per platform so fixes never break other sites. |
+| **Stale Archive Lockouts** | Global `yt-dlp` archive text files skip videos even after local files are deleted | Solved in M2.5+: disk-truth per-folder checks + `.ytdlp_index.json` + optional `--force`. |
+| **Rich Layout Fidelity (X Articles & Threads)** | Articles mix headings, text, quotes, inline images, and videos; PDFs break video playback and layout | Solved in M3.2: single-request `withArticleRichContentState` capture + clean `article.md` + self-contained offline `index.html` & Grid+Timeline `timeline.html` with natural aspect ratios. |
+| **Expiring CDN Links (`oe=` / signed URLs)** | Platform media URLs expire after hours | Expiry checks in `--dry-run` / Hub diagnostics; re-sending a fresh manifest skips already-saved files. |
+| **Platform API Changes** | Instagram, X, and Pinterest periodically rotate `doc_id`s, operation names, and routes | Structure-first GraphQL/REST sniffing + isolated capture module per platform so fixes never break other sites. |
 | **Extension Store Review & OS Warnings** | Stores reject trademark misuse, YouTube downloading, or unclear host permissions | Neutral project branding, no YouTube support, minimal permissions with clear local-first explanation, reproducible open-source builds on GitHub, and offline JSON fallback. |
 
 ---
@@ -70,5 +73,5 @@ Instead of embedding a brand-new browser inside a desktop app (which forces re-l
 
 1. **Local-first & private:** No third-party servers, no uploaded cookies, no credentials stored in the local app.
 2. **Real browser for capture:** Lowest possible friction and account-security risk.
-3. **One Hub for everything after capture:** Preview, filter, pick individual slides, configure options, and download in one place.
-4. **Resumable & open-source by default:** Crashes, stops, or 429 cooldowns never lose progress; full source remains open on GitHub.
+3. **One Hub for everything after capture:** Preview, filter, pick individual slides, track concurrent background jobs, retry failures, and download in one place.
+4. **Resumable & open-source by default:** Crashes, stops, reloads, or 429 cooldowns never lose progress; full source remains open on GitHub.

@@ -343,6 +343,11 @@ def resolve_subdir(
     return out_root / "posts"
 
 
+def sanitize_username(name: str, fallback: str = "instagram_user") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", (name or "").strip())
+    return cleaned.strip(".") or fallback
+
+
 def build_tasks(
     manifest_path: Path,
     split_folders: bool,
@@ -350,10 +355,16 @@ def build_tasks(
     prefer_ytdlp_video: bool,
     force: bool = False,
     only_codes: set[str] | None = None,
+    out_dir_override: Path | None = None,
 ):
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    username = data["username"]
-    out_root = BASE_DIR / username
+    raw_username = str(data.get("username") or "instagram_user")
+    username = sanitize_username(raw_username)
+    out_root = (
+        out_dir_override.expanduser().resolve()
+        if out_dir_override is not None
+        else (BASE_DIR / "IG" / username)
+    )
     out_root.mkdir(parents=True, exist_ok=True)
 
     direct_tasks = []
@@ -823,6 +834,11 @@ def main():
     )
     parser.add_argument("--cookies-from-browser", help=msg["arg_cookies"])
     parser.add_argument(
+        "--out-dir",
+        default="",
+        help="Optional custom output directory (default: downloader/IG/<username>)",
+    )
+    parser.add_argument(
         "--lang", choices=["zh", "en"], default=lang, help=msg["arg_lang"]
     )
     args = parser.parse_args()
@@ -838,6 +854,7 @@ def main():
         if args.only_codes
         else None
     )
+    out_dir_override = Path(args.out_dir) if args.out_dir else None
 
     username, out_root, direct_tasks, reel_items, stats = build_tasks(
         manifest_path,
@@ -846,6 +863,7 @@ def main():
         args.prefer_ytdlp_video,
         force=args.force,
         only_codes=only_codes,
+        out_dir_override=out_dir_override,
     )
     print(
         msg["target_account"].format(username=username, out_root=out_root), flush=True

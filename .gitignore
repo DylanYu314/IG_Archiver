@@ -1,10 +1,14 @@
 # Local manifests, archives & downloaded media
 *_manifest*.json
+!tests/fixtures/*.json
 *_ytdlp_archive.txt
 *_reels_done.txt
 cookies.txt
 *.session
 downloads/
+downloader/IG/
+downloader/X/
+downloader/Pinterest/
 
 # Python / OS / Editor
 __pycache__/
@@ -18,3 +22,5 @@ Thumbs.db
 *.png
 *.webp
 *.mp4
+
+AGENT.md

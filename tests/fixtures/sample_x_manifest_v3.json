@@ -1,0 +1,126 @@
+{
+  "schema_version": 3,
+  "platform": "x",
+  "username": "demo_x_creator",
+  "archive_mode": "profile",
+  "exported_at": "2026-12-31T18:00:00Z",
+  "posts": [
+    {
+      "shortcode": "1900000000000000001",
+      "id": "1900000000000000001",
+      "taken_at": 1767100000,
+      "owner_username": "demo_x_creator",
+      "original_author": "demo_x_creator",
+      "sources": ["post", "media"],
+      "product_type": "post",
+      "text": "Photo + video showcase post with multiple quality variants.",
+      "is_repost": false,
+      "is_reply": false,
+      "is_quote": false,
+      "selected": true,
+      "media": [
+        {
+          "type": "image",
+          "url": "https://pbs.twimg.com/media/DemoImg1?format=jpg&name=orig",
+          "base_url": "https://pbs.twimg.com/media/DemoImg1.jpg",
+          "thumbnail_url": "https://pbs.twimg.com/media/DemoImg1?format=jpg&name=small",
+          "width": 2048,
+          "height": 1365,
+          "selected": true
+        },
+        {
+          "type": "video",
+          "url": "https://video.twimg.com/ext_tw_video/1/pu/vid/1280x720/demo.mp4",
+          "thumbnail_url": "https://pbs.twimg.com/ext_tw_video_thumb/1/pu/img/thumb.jpg",
+          "quality_tier": "720p",
+          "variants": [
+            {
+              "url": "https://video.twimg.com/ext_tw_video/1/pu/vid/1280x720/demo.mp4",
+              "width": 1280,
+              "height": 720,
+              "bitrate": 2176000,
+              "quality_label": "720p"
+            },
+            {
+              "url": "https://video.twimg.com/ext_tw_video/1/pu/vid/640x360/demo.mp4",
+              "width": 640,
+              "height": 360,
+              "bitrate": 632000,
+              "quality_label": "360p"
+            }
+          ],
+          "selected": true
+        }
+      ]
+    },
+    {
+      "shortcode": "1900000000000000002",
+      "id": "1900000000000000002",
+      "taken_at": 1767110000,
+      "owner_username": "demo_x_creator",
+      "original_author": "demo_x_creator",
+      "sources": ["post"],
+      "product_type": "post",
+      "text": "Pure text thought quoting another post—no attached media.",
+      "is_repost": false,
+      "is_reply": false,
+      "is_quote": true,
+      "quoted_post": {
+        "id": "1899999999999999999",
+        "author": "other_dev",
+        "text": "Local-first archiving is the best approach."
+      },
+      "selected": true,
+      "media": []
+    },
+    {
+      "shortcode": "1900000000000000003",
+      "id": "1900000000000000003",
+      "taken_at": 1767120000,
+      "owner_username": "demo_x_creator",
+      "original_author": "someone_else",
+      "reposted_by": "demo_x_creator",
+      "sources": ["post"],
+      "product_type": "post",
+      "text": "A reposted insight from @someone_else.",
+      "is_repost": true,
+      "is_reply": false,
+      "is_quote": false,
+      "selected": true,
+      "media": []
+    },
+    {
+      "shortcode": "1900000000000000004",
+      "id": "1900000000000000004",
+      "taken_at": 1767130000,
+      "owner_username": "demo_x_creator",
+      "original_author": "demo_x_creator",
+      "sources": ["post", "article", "bookmark"],
+      "product_type": "article",
+      "collection_name": "Tech Deep Dives",
+      "title": "Designing a Local-First Social Media Archiver",
+      "text": "A deep dive into real-browser capture and offline HTML archiving.",
+      "is_repost": false,
+      "is_reply": false,
+      "is_quote": false,
+      "blocks": [
+        { "type": "heading", "level": 2, "text": "Why Local-First?" },
+        { "type": "paragraph", "text": "Keeping capture inside your real browser eliminates credential leaks." },
+        { "type": "quote", "text": "Privacy and resilience should be defaults, not paid add-ons." },
+        { "type": "code", "text": "python downloader/serve.py --port 18765" },
+        { "type": "media", "media_index": 0 }
+      ],
+      "selected": true,
+      "media": [
+        {
+          "type": "image",
+          "url": "https://pbs.twimg.com/media/ArticleDiagram?format=png&name=orig",
+          "thumbnail_url": "https://pbs.twimg.com/media/ArticleDiagram?format=png&name=small",
+          "width": 1600,
+          "height": 900,
+          "selected": true
+        }
+      ]
+    }
+  ]
+}

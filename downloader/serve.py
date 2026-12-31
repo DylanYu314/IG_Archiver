@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Local Control Hub server (M2.5 / v2.7) for IG Manifest Archiver.
+"""Local Control Hub server (M3.1 / v3.0) for Media Manifest Archiver.
 
 Zero external dependencies (Python 3.10+ stdlib only).
-Listens strictly on 127.0.0.1 to bridge the browser userscript, visual Picker, and ig_download.py.
+Listens strictly on 127.0.0.1 to bridge browser userscripts, visual Picker, and platform downloaders.
 Features:
+- Multi-platform Schema v3 routing (Instagram, X/Twitter, Pinterest) with full v1/v2 backwards compatibility
+- Unified per-platform output directories: downloader/IG/<user>, downloader/X/<user>, downloader/Pinterest/<user>
 - Persistent background jobs with live log streaming AND terminal echo
 - Structured [HUB_SUMMARY] parsing (downloaded / skipped / failed / diagnostics)
 - One-click retry for failed or interrupted jobs (POST /api/job/<id>/retry)
@@ -25,10 +27,41 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+HUB_VERSION = "3.1"
 DOWNLOADER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = DOWNLOADER_DIR.parent
 PICKER_HTML = REPO_ROOT / "picker" / "index.html"
-DOWNLOADER_PY = DOWNLOADER_DIR / "ig_download.py"
+USERSCRIPT_DIR = REPO_ROOT / "userscript"
+
+PLATFORM_CONFIG: dict[str, dict[str, str]] = {
+    "instagram": {
+        "folder": "IG",
+        "tag": "IG",
+        "script": "ig_download.py",
+        "default_user": "instagram_user",
+    },
+    "x": {
+        "folder": "X",
+        "tag": "X",
+        "script": "x_download.py",
+        "default_user": "x_user",
+    },
+    "pinterest": {
+        "folder": "Pinterest",
+        "tag": "Pin",
+        "script": "pinterest_download.py",
+        "default_user": "pinterest_user",
+    },
+}
+
+PLATFORM_ALIASES = {
+    "instagram": "instagram",
+    "ig": "instagram",
+    "x": "x",
+    "twitter": "x",
+    "pinterest": "pinterest",
+    "pin": "pinterest",
+}
 
 MANIFESTS: dict[str, dict] = {}
 MANIFEST_META: dict[str, dict] = {}
@@ -37,9 +70,51 @@ JOBS: dict[str, dict] = {}
 STATE_LOCK = threading.Lock()
 
 
-def sanitize_username(name: str) -> str:
+def normalize_platform(val: object) -> str:
+    key = str(val or "").strip().lower()
+    return PLATFORM_ALIASES.get(key, "instagram")
+
+
+def sanitize_username(name: str, fallback: str = "instagram_user") -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", (name or "").strip())
-    return cleaned.strip(".") or "instagram_user"
+    return cleaned.strip(".") or fallback
+
+
+def get_supported_platforms() -> dict[str, bool]:
+    return {
+        plat: (DOWNLOADER_DIR / cfg["script"]).is_file()
+        for plat, cfg in PLATFORM_CONFIG.items()
+    }
+
+
+def list_local_userscripts() -> list[dict[str, str]]:
+    if not USERSCRIPT_DIR.is_dir():
+        return []
+    scripts: list[dict[str, str]] = []
+    for p in sorted(USERSCRIPT_DIR.glob("*.user.js")):
+        if not p.is_file():
+            continue
+        name = p.stem
+        version = ""
+        try:
+            head = p.read_text(encoding="utf-8", errors="ignore")[:1200]
+            m_name = re.search(r"//\s*@name\s+(.+)", head)
+            m_ver = re.search(r"//\s*@version\s+([^\s]+)", head)
+            if m_name:
+                name = m_name.group(1).strip()
+            if m_ver:
+                version = m_ver.group(1).strip()
+        except Exception:
+            pass
+        scripts.append(
+            {
+                "filename": p.name,
+                "name": name,
+                "version": version,
+                "url": f"/userscript/{p.name}",
+            }
+        )
+    return scripts
 
 
 def check_env() -> dict:
@@ -61,10 +136,14 @@ def open_local_folder(path: Path) -> None:
 
 
 def summarize_manifest_label(data: dict) -> str:
-    user = str(data.get("username") or "instagram_user")
-    mode = str(data.get("archive_mode") or "profile")
+    platform = normalize_platform(data.get("platform"))
+    cfg = PLATFORM_CONFIG[platform]
+    tag = cfg["tag"]
+    user = str(data.get("username") or cfg["default_user"])
+    mode = str(data.get("archive_mode") or "profile").lower()
     posts = data.get("posts") or []
-    if mode == "saved":
+
+    if platform == "instagram" and mode == "saved":
         cols = sorted(
             {
                 str(p.get("collection_name")).strip()
@@ -73,56 +152,143 @@ def summarize_manifest_label(data: dict) -> str:
             }
         )
         if len(cols) == 1:
-            return f"@{user} · Saved ({cols[0]})"
+            return f"[{tag}] @{user} · Saved ({cols[0]})"
         if len(cols) > 1:
-            return f"@{user} · Saved ({len(cols)} cols)"
-        return f"@{user} · Saved"
-    return f"@{user}"
+            return f"[{tag}] @{user} · Saved ({len(cols)} cols)"
+        return f"[{tag}] @{user} · Saved"
+
+    if platform == "x" and mode == "likes":
+        return f"[{tag}] Likes"
+
+    if platform == "x" and mode in ("bookmarks", "bookmark", "saved"):
+        cols = sorted(
+            {
+                str(p.get("collection_name") or p.get("folder_name") or "").strip()
+                for p in posts
+                if p.get("collection_name") or p.get("folder_name")
+            }
+        )
+        if len(cols) == 1:
+            return f"[{tag}] @{user} · Bookmarks ({cols[0]})"
+        if len(cols) > 1:
+            return f"[{tag}] @{user} · Bookmarks ({len(cols)} folders)"
+        return f"[{tag}] @{user} · Bookmarks"
+
+    if platform == "pinterest":
+        boards = sorted(
+            {
+                str(p.get("board_name") or p.get("collection_name") or "").strip()
+                for p in posts
+                if p.get("board_name") or p.get("collection_name")
+            }
+        )
+        if len(boards) == 1:
+            return f"[{tag}] @{user} · {boards[0]}"
+        if len(boards) > 1:
+            return f"[{tag}] @{user} · {len(boards)} boards"
+
+    return f"[{tag}] @{user}"
 
 
 def build_downloader_cmd(
-    manifest_file: Path, opts: dict, only_codes: list[str] | None = None
-) -> list[str]:
-    cmd = [sys.executable, str(DOWNLOADER_PY), str(manifest_file)]
-    only = opts.get("only", "all")
-    if only in ("all", "direct", "reels"):
-        cmd.extend(["--only", only])
-    if opts.get("dry_run"):
-        cmd.append("--dry-run")
-    if opts.get("split_folders"):
-        cmd.append("--split-folders")
-    if opts.get("prefer_ytdlp_video"):
-        cmd.append("--prefer-ytdlp-video")
-    if opts.get("compat_jpg"):
-        cmd.append("--compat-jpg")
-    if opts.get("save_captions"):
-        cmd.append("--save-captions")
-    if opts.get("force"):
-        cmd.append("--force")
-    if only_codes:
-        cmd.extend(["--only-codes", ",".join(only_codes)])
+    platform: str,
+    manifest_file: Path,
+    opts: dict,
+    only_codes: list[str] | None = None,
+) -> tuple[list[str], str | None]:
+    plat = normalize_platform(platform)
+    cfg = PLATFORM_CONFIG[plat]
+    script_path = DOWNLOADER_DIR / cfg["script"]
+    if not script_path.is_file():
+        return (
+            [],
+            f"Downloader for '{plat}' ({cfg['script']}) is not installed yet.",
+        )
 
-    try:
-        workers = max(1, min(16, int(opts.get("workers", 6))))
-        cmd.extend(["--workers", str(workers)])
-    except (TypeError, ValueError):
-        pass
+    cmd = [sys.executable, str(script_path), str(manifest_file)]
 
-    try:
-        reel_batch = max(0, int(opts.get("reel_batch", 0)))
-        if reel_batch > 0:
-            cmd.extend(["--reel-batch", str(reel_batch)])
-    except (TypeError, ValueError):
-        pass
+    if plat == "instagram":
+        only = opts.get("only", "all")
+        if only in ("all", "direct", "reels"):
+            cmd.extend(["--only", only])
+        if opts.get("dry_run"):
+            cmd.append("--dry-run")
+        if opts.get("split_folders"):
+            cmd.append("--split-folders")
+        if opts.get("prefer_ytdlp_video"):
+            cmd.append("--prefer-ytdlp-video")
+        if opts.get("compat_jpg"):
+            cmd.append("--compat-jpg")
+        if opts.get("save_captions"):
+            cmd.append("--save-captions")
+        if opts.get("force"):
+            cmd.append("--force")
+        if only_codes:
+            cmd.extend(["--only-codes", ",".join(only_codes)])
 
-    cookies = str(opts.get("cookies_from_browser") or "").strip().lower()
-    if cookies in ("chrome", "edge", "firefox", "brave", "safari", "opera"):
-        cmd.extend(["--cookies-from-browser", cookies])
+        try:
+            workers = max(1, min(16, int(opts.get("workers", 6))))
+            cmd.extend(["--workers", str(workers)])
+        except (TypeError, ValueError):
+            pass
+
+        try:
+            reel_batch = max(0, int(opts.get("reel_batch", 0)))
+            if reel_batch > 0:
+                cmd.extend(["--reel-batch", str(reel_batch)])
+        except (TypeError, ValueError):
+            pass
+
+        cookies = str(opts.get("cookies_from_browser") or "").strip().lower()
+        if cookies in ("chrome", "edge", "firefox", "brave", "safari", "opera"):
+            cmd.extend(["--cookies-from-browser", cookies])
+
+    elif plat == "x":
+        export_mode = str(opts.get("export_mode") or "html").strip().lower()
+        if export_mode in ("media", "markdown", "html"):
+            cmd.extend(["--export-mode", export_mode])
+        image_size = str(opts.get("image_size") or "orig").strip().lower()
+        if image_size in ("orig", "large", "medium"):
+            cmd.extend(["--image-size", image_size])
+        video_quality = str(opts.get("video_quality") or "best").strip().lower()
+        if video_quality in ("best", "720p", "480p"):
+            cmd.extend(["--video-quality", video_quality])
+        if opts.get("split_folders", True):
+            cmd.append("--split-folders")
+        if opts.get("dry_run"):
+            cmd.append("--dry-run")
+        if opts.get("force"):
+            cmd.append("--force")
+        if only_codes:
+            cmd.extend(["--only-codes", ",".join(only_codes)])
+        try:
+            workers = max(1, min(16, int(opts.get("workers", 6))))
+            cmd.extend(["--workers", str(workers)])
+        except (TypeError, ValueError):
+            pass
+        cookies = str(opts.get("cookies_from_browser") or "").strip().lower()
+        if cookies in ("chrome", "edge", "firefox", "brave", "safari", "opera"):
+            cmd.extend(["--cookies-from-browser", cookies])
+
+    elif plat == "pinterest":
+        if opts.get("split_folders", True):
+            cmd.append("--split-folders")
+        if opts.get("dry_run"):
+            cmd.append("--dry-run")
+        if opts.get("force"):
+            cmd.append("--force")
+        if only_codes:
+            cmd.extend(["--only-codes", ",".join(only_codes)])
+        try:
+            workers = max(1, min(16, int(opts.get("workers", 6))))
+            cmd.extend(["--workers", str(workers)])
+        except (TypeError, ValueError):
+            pass
 
     lang = str(opts.get("lang") or "").strip().lower()
     if lang in ("zh", "en"):
         cmd.extend(["--lang", lang])
-    return cmd
+    return cmd, None
 
 
 def launch_job(
@@ -130,29 +296,42 @@ def launch_job(
     opts: dict,
     only_codes: list[str] | None = None,
     label_suffix: str = "",
-) -> tuple[str, str, str]:
-    username = sanitize_username(str(manifest.get("username") or "instagram_user"))
+) -> tuple[str, str, str, str]:
+    platform = normalize_platform(manifest.get("platform"))
+    cfg = PLATFORM_CONFIG[platform]
+    username = sanitize_username(
+        str(manifest.get("username") or cfg["default_user"]),
+        fallback=cfg["default_user"],
+    )
     job_id = uuid.uuid4().hex[:12]
-    manifest_file = DOWNLOADER_DIR / f"{username}_hub_{job_id}_manifest.json"
+    manifest_file = DOWNLOADER_DIR / f"{platform}_{username}_hub_{job_id}_manifest.json"
+
+    cmd, err_msg = build_downloader_cmd(
+        platform, manifest_file, opts, only_codes=only_codes
+    )
+    if err_msg:
+        raise FileNotFoundError(err_msg)
+
     manifest_file.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
-    cmd = build_downloader_cmd(manifest_file, opts, only_codes=only_codes)
     label = summarize_manifest_label(manifest)
     if opts.get("dry_run"):
         label = f"{label} [Dry Run]"
     if label_suffix:
         label = f"{label} {label_suffix}"
 
+    script_name = Path(cmd[1]).name
     with STATE_LOCK:
         JOBS[job_id] = {
             "status": "running",
             "exit_code": None,
             "lines": [
-                f"$ python ig_download.py {manifest_file.name} " + " ".join(cmd[3:])
+                f"$ python {script_name} {manifest_file.name} " + " ".join(cmd[3:])
             ],
             "proc": None,
+            "platform": platform,
             "username": username,
             "label": label,
             "created_at": time.time(),
@@ -176,7 +355,7 @@ def launch_job(
         daemon=True,
     )
     t.start()
-    return job_id, username, label
+    return job_id, platform, username, label
 
 
 def run_download_job(
@@ -203,19 +382,25 @@ def run_download_job(
             job["proc"] = proc
 
         assert proc.stdout is not None
-        for raw_line in proc.stdout:
-            line = raw_line.rstrip("\r\n")
-            if line.startswith("[HUB_SUMMARY] "):
-                try:
-                    parsed = json.loads(line[len("[HUB_SUMMARY] ") :])
-                    with STATE_LOCK:
-                        job["summary"] = parsed
-                except Exception:
-                    pass
-                continue
-            print(f"[{job['label']}] {line}", flush=True)
-            with STATE_LOCK:
-                job["lines"].append(line)
+        try:
+            for raw_line in proc.stdout:
+                line = raw_line.rstrip("\r\n")
+                if line.startswith("[HUB_SUMMARY] "):
+                    try:
+                        parsed = json.loads(line[len("[HUB_SUMMARY] ") :])
+                        with STATE_LOCK:
+                            job["summary"] = parsed
+                    except Exception:
+                        pass
+                    continue
+                print(f"[{job['label']}] {line}", flush=True)
+                with STATE_LOCK:
+                    job["lines"].append(line)
+        finally:
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
 
         rc = proc.wait()
         with STATE_LOCK:
@@ -257,6 +442,7 @@ def serialize_job_meta(jid: str, j: dict) -> dict:
     can_retry = j["status"] in ("partial", "error", "stopped") or bool(failed_codes)
     return {
         "job_id": jid,
+        "platform": j.get("platform", "instagram"),
         "username": j["username"],
         "label": j["label"],
         "status": j["status"],
@@ -272,7 +458,12 @@ def serialize_job_meta(jid: str, j: dict) -> dict:
 
 def build_handler(port: int):
     local_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
-    capture_origins = local_origins | {"https://www.instagram.com"}
+    capture_origins = local_origins | {
+        "https://www.instagram.com",
+        "https://x.com",
+        "https://twitter.com",
+        "https://www.pinterest.com",
+    }
 
     class HubHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -347,6 +538,24 @@ def build_handler(port: int):
                 self.wfile.write(body)
                 return
 
+            if path.startswith("/userscript/"):
+                fname = path[len("/userscript/") :]
+                if not re.fullmatch(r"[A-Za-z0-9._-]+\.user\.js", fname):
+                    self._send_json(403, {"ok": False, "error": "Invalid userscript name"})
+                    return
+                target = (USERSCRIPT_DIR / fname).resolve()
+                if not target.is_relative_to(USERSCRIPT_DIR.resolve()) or not target.is_file():
+                    self._send_json(404, {"ok": False, "error": "Userscript not found"})
+                    return
+                body = target.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/javascript; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
             if path == "/api/health":
                 with STATE_LOCK:
                     latest = LATEST_MANIFEST_ID
@@ -357,8 +566,10 @@ def build_handler(port: int):
                     200,
                     {
                         "ok": True,
-                        "hub_version": "2.7",
+                        "hub_version": HUB_VERSION,
                         "env": check_env(),
+                        "supported_platforms": get_supported_platforms(),
+                        "userscripts": list_local_userscripts(),
                         "latest_manifest_id": latest,
                         "running_jobs": running_jobs,
                     },
@@ -441,12 +652,15 @@ def build_handler(port: int):
                         allow_capture=True,
                     )
                     return
+                platform = normalize_platform(data.get("platform"))
+                data.setdefault("platform", platform)
                 mid = uuid.uuid4().hex[:12]
                 label = summarize_manifest_label(data)
                 with STATE_LOCK:
                     MANIFESTS[mid] = data
                     MANIFEST_META[mid] = {
                         "id": mid,
+                        "platform": platform,
                         "username": str(data.get("username") or ""),
                         "label": label,
                         "archive_mode": str(data.get("archive_mode") or "profile"),
@@ -472,6 +686,7 @@ def build_handler(port: int):
                     {
                         "ok": True,
                         "id": mid,
+                        "platform": platform,
                         "username": data.get("username", ""),
                         "post_count": len(data["posts"]),
                         "hub_url": hub_url,
@@ -495,12 +710,17 @@ def build_handler(port: int):
                     return
                 manifest = body["manifest"]
                 opts = body.get("options") or {}
-                job_id, username, label = launch_job(manifest, opts)
+                try:
+                    job_id, platform, username, label = launch_job(manifest, opts)
+                except FileNotFoundError as exc:
+                    self._send_json(501, {"ok": False, "error": str(exc)})
+                    return
                 self._send_json(
                     200,
                     {
                         "ok": True,
                         "job_id": job_id,
+                        "platform": platform,
                         "username": username,
                         "label": label,
                     },
@@ -533,14 +753,19 @@ def build_handler(port: int):
                     else None
                 )
                 suffix = f"[Retry {len(use_codes)}]" if use_codes else "[Retry]"
-                new_id, username, label = launch_job(
-                    manifest, opts, only_codes=use_codes, label_suffix=suffix
-                )
+                try:
+                    new_id, platform, username, label = launch_job(
+                        manifest, opts, only_codes=use_codes, label_suffix=suffix
+                    )
+                except FileNotFoundError as exc:
+                    self._send_json(501, {"ok": False, "error": str(exc)})
+                    return
                 self._send_json(
                     200,
                     {
                         "ok": True,
                         "job_id": new_id,
+                        "platform": platform,
                         "username": username,
                         "label": label,
                     },
@@ -567,9 +792,16 @@ def build_handler(port: int):
 
             if path == "/api/open-folder":
                 body = self._read_json_body() or {}
-                username = sanitize_username(str(body.get("username") or ""))
-                target = (DOWNLOADER_DIR / username).resolve()
-                if not target.is_relative_to(DOWNLOADER_DIR.resolve()):
+                raw_user = str(body.get("username") or "").strip()
+                if not raw_user or ".." in raw_user or "/" in raw_user or "\\" in raw_user:
+                    self._send_json(403, {"ok": False, "error": "Invalid path"})
+                    return
+                platform = normalize_platform(body.get("platform"))
+                cfg = PLATFORM_CONFIG[platform]
+                username = sanitize_username(raw_user, fallback=cfg["default_user"])
+                platform_root = (DOWNLOADER_DIR / cfg["folder"]).resolve()
+                target = (platform_root / username).resolve()
+                if not target.is_relative_to(platform_root):
                     self._send_json(403, {"ok": False, "error": "Invalid path"})
                     return
                 try:
@@ -586,7 +818,7 @@ def build_handler(port: int):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Local Control Hub for IG Manifest Archiver"
+        description="Local Control Hub for Media Manifest Archiver"
     )
     parser.add_argument(
         "--port", type=int, default=18765, help="Local port (default: 18765)"
@@ -597,10 +829,20 @@ def main():
     args = parser.parse_args()
 
     url = f"http://127.0.0.1:{args.port}/"
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), build_handler(args.port))
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), build_handler(args.port))
+    except OSError as exc:
+        print("=" * 56)
+        print(f"[ERROR] Port {args.port} is already in use ({exc}).")
+        print("An older serve.py terminal window is likely still running.")
+        print("Please close the old Hub terminal window first, then relaunch start.bat.")
+        print("（检测到端口被占用：请先关闭之前打开的旧总控台黑色终端窗口，再重新双击 start.bat！）")
+        print("=" * 56, flush=True)
+        sys.exit(1)
     print("=" * 56)
-    print("  IG Manifest Archiver — Local Control Hub (v2.7)")
+    print(f"  Media Manifest Hub — Local Control Server (v{HUB_VERSION})")
     print(f"  URL: {url}")
+    print("  Supported folders: downloader/IG/ | downloader/X/ | downloader/Pinterest/")
     print("  Live download logs will appear both here and in Hub UI.")
     print("  Press Ctrl+C to stop.")
     print("=" * 56, flush=True)

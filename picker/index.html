@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>IG Manifest Hub</title>
+  <title>Media Manifest Hub</title>
   <style>
     :root {
       --bg: #0e1015;
@@ -48,7 +48,34 @@
       font-weight: 800;
       font-size: 16px;
       letter-spacing: -0.01em;
-      margin-right: 4px;
+      margin-right: 2px;
+    }
+    .platform-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #1f2534;
+      color: #e2e8f0;
+    }
+    .platform-badge.instagram {
+      background: rgba(168, 85, 247, 0.18);
+      border-color: rgba(192, 132, 252, 0.5);
+      color: #e9d5ff;
+    }
+    .platform-badge.x {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #bae6fd;
+    }
+    .platform-badge.pinterest {
+      background: rgba(244, 63, 94, 0.18);
+      border-color: rgba(251, 113, 133, 0.5);
+      color: #fecdd3;
     }
     /* Prominent selection summary badge */
     .summary-bar {
@@ -146,7 +173,27 @@
     button.ghost:hover { color: var(--text); background: #1e2330; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
 
-    /* Persistent Background Jobs Bar (survives page reloads & new manifests) */
+    #tabBar {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .filter-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      background: #1d222e;
+      border: 1px solid var(--border);
+      padding: 5px 9px;
+      border-radius: 8px;
+      user-select: none;
+      cursor: pointer;
+    }
+    .filter-chip input { accent-color: var(--accent); margin: 0; cursor: pointer; }
+
+    /* Persistent Background Jobs Bar */
     #jobsSection {
       display: none;
       margin: 12px 16px 0;
@@ -194,13 +241,12 @@
       background: rgba(59, 130, 246, 0.22);
       color: #fff;
     }
-    .job-chip.running {
-      border-color: rgba(59, 130, 246, 0.65);
-    }
+    .job-chip.running { border-color: rgba(59, 130, 246, 0.65); }
     .job-chip.done { color: #86efac; }
     .job-chip.stopped { color: #fcd34d; }
     .job-chip.partial { border-color: rgba(245, 158, 11, 0.7); color: #fcd34d; }
     .job-chip.error { color: #fca5a5; }
+
     #staleServerBanner {
       display: none;
       margin: 12px 16px 0;
@@ -213,6 +259,18 @@
       font-weight: 600;
     }
     #staleServerBanner.visible { display: block; }
+
+    #platformNoticeBanner {
+      display: none;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+      font-size: 12px;
+    }
+    #platformNoticeBanner.visible { display: block; }
+
     #jobSummaryRow {
       display: none;
       flex-wrap: wrap;
@@ -264,8 +322,40 @@
     #jobsLogBox.visible { display: block; }
     #hubManifestSelect {
       display: none;
-      max-width: 240px;
+      max-width: 260px;
       font-size: 12px;
+    }
+    #scriptInstallSelect {
+      display: none;
+      max-width: 220px;
+      font-size: 12px;
+      border-color: rgba(16, 185, 129, 0.45);
+      color: #a7f3d0;
+    }
+    .drop-scripts {
+      margin-top: 16px;
+      display: none;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+    }
+    .drop-scripts.visible { display: flex; }
+    .script-install-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: rgba(16, 185, 129, 0.15);
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      color: #a7f3d0;
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .script-install-link:hover {
+      background: rgba(16, 185, 129, 0.28);
+      border-color: rgba(52, 211, 153, 0.7);
     }
 
     /* Local Download Panel */
@@ -285,6 +375,12 @@
       flex-wrap: wrap;
       align-items: center;
       gap: 10px;
+    }
+    .plat-opts-group {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
     }
     .adv-drawer {
       display: none;
@@ -311,6 +407,10 @@
       margin: 0;
       cursor: pointer;
     }
+    .opt-item select {
+      padding: 3px 7px;
+      font-size: 12px;
+    }
     .tip {
       display: inline-flex;
       align-items: center;
@@ -328,21 +428,6 @@
       font-size: 13px;
       font-weight: 600;
     }
-    #logBox {
-      display: none;
-      margin: 0;
-      padding: 10px 12px;
-      background: #090b10;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      color: #d1d5db;
-      max-height: 240px;
-      overflow: auto;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-    #logBox.visible { display: block; }
 
     #dropzone {
       margin: 36px auto;
@@ -374,7 +459,6 @@
     }
     .card.selected { border-color: var(--accent); }
     .card.unselected { opacity: 0.48; }
-    /* Carousel grouped visual link */
     .card.in-group {
       box-shadow: inset 0 4px 0 0 var(--grp-color, #8b5cf6);
     }
@@ -408,9 +492,7 @@
       border-radius: 5px;
       cursor: pointer;
     }
-    .group-toggle-btn:hover {
-      background: rgba(255,255,255,0.18);
-    }
+    .group-toggle-btn:hover { background: rgba(255,255,255,0.18); }
 
     .thumb-wrap {
       position: relative;
@@ -425,6 +507,50 @@
       object-fit: cover;
       display: block;
     }
+    .text-preview {
+      width: 100%;
+      height: 100%;
+      padding: 36px 12px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: linear-gradient(155deg, #171c28 0%, #10131c 100%);
+      overflow: hidden;
+    }
+    .text-preview-title {
+      font-weight: 700;
+      font-size: 13px;
+      color: #f8fafc;
+      line-height: 1.35;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .text-preview-body {
+      font-size: 12px;
+      color: #cbd5e1;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+      display: -webkit-box;
+      -webkit-line-clamp: 6;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .text-preview-quote {
+      margin-top: auto;
+      padding: 5px 7px;
+      border-left: 2px solid #38bdf8;
+      background: rgba(56, 189, 248, 0.08);
+      border-radius: 4px;
+      font-size: 11px;
+      color: #94a3b8;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
     .check-overlay {
       position: absolute;
       top: 8px;
@@ -433,6 +559,7 @@
       height: 22px;
       accent-color: var(--accent);
       cursor: pointer;
+      z-index: 2;
     }
     .badges {
       position: absolute;
@@ -442,9 +569,10 @@
       gap: 4px;
       flex-wrap: wrap;
       justify-content: flex-end;
+      z-index: 2;
     }
     .badge {
-      background: rgba(0, 0, 0, 0.76);
+      background: rgba(0, 0, 0, 0.78);
       color: #fff;
       font-size: 11px;
       padding: 2px 6px;
@@ -453,6 +581,12 @@
     .badge.warn { background: rgba(217, 119, 6, 0.92); }
     .badge.ok { background: rgba(22, 163, 74, 0.9); }
     .badge.partial { background: rgba(124, 58, 237, 0.92); }
+    .badge.article { background: rgba(14, 165, 233, 0.92); }
+    .badge.repost { background: rgba(16, 185, 129, 0.88); }
+    .badge.reply { background: rgba(99, 102, 241, 0.88); }
+    .badge.quote { background: rgba(236, 72, 153, 0.88); }
+    .badge.live { background: rgba(220, 38, 38, 0.92); }
+
     .meta {
       padding: 8px 10px;
       font-size: 12px;
@@ -460,10 +594,30 @@
       flex-direction: column;
       gap: 2px;
     }
-    .meta .code { font-family: ui-monospace, SFMono-Regular, monospace; color: var(--text); font-size: 11px; }
+    .meta .code { font-family: ui-monospace, SFMono-Regular, monospace; color: var(--text); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .meta .date { color: var(--muted); font-size: 11px; }
+    .meta .sub-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      color: #93c5fd;
+      font-size: 11px;
+    }
+    .col-chip {
+      background: rgba(139, 92, 246, 0.22);
+      border: 1px solid rgba(139, 92, 246, 0.45);
+      color: #ddd6fe;
+      padding: 0 5px;
+      border-radius: 5px;
+      font-size: 10px;
+      max-width: 110px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
 
-    /* Modal with per-media selection */
+    /* Modal */
     #modal {
       position: fixed;
       inset: 0;
@@ -500,7 +654,7 @@
       overflow: auto;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 14px;
       align-items: center;
     }
     .modal-slide {
@@ -534,45 +688,80 @@
       background: #11141c;
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 10px 12px;
+      padding: 12px 14px;
       font-size: 13px;
       color: #e2e8f0;
       white-space: pre-wrap;
       word-break: break-word;
-      line-height: 1.5;
+      line-height: 1.55;
     }
-    .meta .sub-row {
+    .modal-article-title {
+      width: 100%;
+      margin: 0;
+      font-size: 20px;
+      font-weight: 800;
+      color: #fff;
+      line-height: 1.3;
+    }
+    .modal-article-block {
+      width: 100%;
+      color: #e2e8f0;
+      font-size: 14px;
+      line-height: 1.65;
+    }
+    .modal-article-block h2, .modal-article-block h3 {
+      margin: 6px 0 2px;
+      color: #f8fafc;
+    }
+    .modal-article-block blockquote {
+      margin: 0;
+      padding: 8px 12px;
+      border-left: 3px solid #38bdf8;
+      background: rgba(56, 189, 248, 0.08);
+      border-radius: 6px;
+      color: #cbd5e1;
+    }
+    .modal-article-block pre {
+      margin: 0;
+      padding: 10px 12px;
+      background: #090b10;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: auto;
+      font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .modal-quote-card {
+      width: 100%;
+      background: #131826;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-left: 3px solid #38bdf8;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 13px;
+      color: #cbd5e1;
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-      color: #93c5fd;
-      font-size: 11px;
+      flex-direction: column;
+      gap: 4px;
     }
-    .col-chip {
-      background: rgba(139, 92, 246, 0.22);
-      border: 1px solid rgba(139, 92, 246, 0.45);
-      color: #ddd6fe;
-      padding: 0 5px;
-      border-radius: 5px;
-      font-size: 10px;
-      max-width: 110px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+    .modal-quote-head {
+      font-weight: 700;
+      color: #7dd3fc;
+      font-size: 12px;
     }
   </style>
 </head>
 <body>
   <header>
     <div class="row">
-      <span class="title">IG Manifest Hub</span>
+      <span class="title" id="appTitle">Media Manifest Hub</span>
+      <span id="platformBadge" class="platform-badge" style="display:none"></span>
       <label class="btn-label">
         <span id="importText"></span>
         <input id="fileInput" type="file" accept=".json,application/json" hidden />
       </label>
       <button id="refreshHubBtn" style="display:none"></button>
       <select id="hubManifestSelect"></select>
+      <select id="scriptInstallSelect"></select>
       <button id="exportBtn" disabled></button>
       <div id="stats" class="summary-bar empty"></div>
       <button id="langBtn" type="button"></button>
@@ -588,22 +777,16 @@
     </div>
 
     <div class="row" id="controls" style="display:none">
-      <button class="tab active" data-tab="all" id="tabAll"></button>
-      <button class="tab" data-tab="post" id="tabPost"></button>
-      <button class="tab" data-tab="reel" id="tabReel"></button>
-      <button class="tab" data-tab="tagged" id="tabTagged"></button>
-      <button class="tab" data-tab="saved" id="tabSaved"></button>
-      <button class="tab" data-tab="story" id="tabStory"></button>
+      <div id="tabBar"></div>
       <select id="collectionFilter" style="display:none">
         <option value="all"></option>
       </select>
-      <select id="typeFilter">
-        <option value="all"></option>
-        <option value="image"></option>
-        <option value="video"></option>
-        <option value="carousel"></option>
-        <option value="missing"></option>
-      </select>
+      <select id="typeFilter"></select>
+      <div id="xFilterWrap" style="display:none;align-items:center;gap:6px;flex-wrap:wrap">
+        <label class="filter-chip"><input type="checkbox" id="fltHideReposts" /><span id="lblHideReposts"></span></label>
+        <label class="filter-chip"><input type="checkbox" id="fltHideReplies" /><span id="lblHideReplies"></span></label>
+        <label class="filter-chip"><input type="checkbox" id="fltOnlyQuotes" /><span id="lblOnlyQuotes"></span></label>
+      </div>
       <button id="viewModeBtn" class="view-btn active" type="button"></button>
       <input id="searchInput" type="search" />
       <button id="selectVisibleBtn"></button>
@@ -631,27 +814,70 @@
   </section>
 
   <section id="downloadPanel">
+    <div id="platformNoticeBanner"></div>
     <div class="dl-main-row">
       <button id="startDlBtn" class="success" disabled></button>
       <button id="openFolderBtn" disabled></button>
 
-      <label class="opt-item">
-        <input type="checkbox" id="optPreferYtdlp" />
-        <span id="lblPreferYtdlp"></span>
-        <span class="tip" id="tipPreferYtdlp">?</span>
-      </label>
+      <!-- Instagram primary options -->
+      <div id="igOpts" class="plat-opts-group">
+        <label class="opt-item">
+          <input type="checkbox" id="optPreferYtdlp" />
+          <span id="lblPreferYtdlp"></span>
+          <span class="tip" id="tipPreferYtdlp">?</span>
+        </label>
+        <label class="opt-item">
+          <input type="checkbox" id="optSplit" />
+          <span id="lblSplit"></span>
+          <span class="tip" id="tipSplit">?</span>
+        </label>
+        <label class="opt-item">
+          <input type="checkbox" id="optSaveCaptions" />
+          <span id="lblSaveCaptions"></span>
+          <span class="tip" id="tipSaveCaptions">?</span>
+        </label>
+      </div>
 
-      <label class="opt-item">
-        <input type="checkbox" id="optSplit" />
-        <span id="lblSplit"></span>
-        <span class="tip" id="tipSplit">?</span>
-      </label>
+      <!-- X / Twitter primary options -->
+      <div id="xOpts" class="plat-opts-group" style="display:none">
+        <label class="opt-item">
+          <span id="lblXExportMode"></span>
+          <select id="optXExportMode">
+            <option value="html"></option>
+            <option value="markdown"></option>
+            <option value="media"></option>
+          </select>
+          <span class="tip" id="tipXExportMode">?</span>
+        </label>
+        <label class="opt-item">
+          <span id="lblXImageSize"></span>
+          <select id="optXImageSize">
+            <option value="orig"></option>
+            <option value="large"></option>
+            <option value="medium"></option>
+          </select>
+        </label>
+        <label class="opt-item">
+          <span id="lblXVideoQuality"></span>
+          <select id="optXVideoQuality">
+            <option value="best"></option>
+            <option value="720p"></option>
+            <option value="480p"></option>
+          </select>
+        </label>
+        <label class="opt-item">
+          <input type="checkbox" id="optXSplit" checked />
+          <span id="lblXSplit"></span>
+        </label>
+      </div>
 
-      <label class="opt-item">
-        <input type="checkbox" id="optSaveCaptions" />
-        <span id="lblSaveCaptions"></span>
-        <span class="tip" id="tipSaveCaptions">?</span>
-      </label>
+      <!-- Pinterest primary options -->
+      <div id="pinOpts" class="plat-opts-group" style="display:none">
+        <label class="opt-item">
+          <input type="checkbox" id="optPinSplit" checked />
+          <span id="lblPinSplit"></span>
+        </label>
+      </div>
 
       <button id="advToggleBtn" class="ghost" type="button"></button>
       <span id="jobStatus"></span>
@@ -670,23 +896,25 @@
         <span class="tip" id="tipForce">?</span>
       </label>
 
-      <label class="opt-item">
-        <span id="lblOnly"></span>
-        <select id="optOnly">
-          <option value="all"></option>
-          <option value="direct"></option>
-          <option value="reels"></option>
-        </select>
-        <span class="tip" id="tipOnly">?</span>
-      </label>
+      <div id="igAdvOpts" class="plat-opts-group">
+        <label class="opt-item">
+          <span id="lblOnly"></span>
+          <select id="optOnly">
+            <option value="all"></option>
+            <option value="direct"></option>
+            <option value="reels"></option>
+          </select>
+          <span class="tip" id="tipOnly">?</span>
+        </label>
 
-      <label class="opt-item">
-        <span id="lblReelBatch"></span>
-        <input type="number" id="optReelBatch" min="0" step="5" value="0" />
-        <span class="tip" id="tipReelBatch">?</span>
-      </label>
+        <label class="opt-item">
+          <span id="lblReelBatch"></span>
+          <input type="number" id="optReelBatch" min="0" step="5" value="0" />
+          <span class="tip" id="tipReelBatch">?</span>
+        </label>
+      </div>
 
-      <label class="opt-item">
+      <label class="opt-item" id="cookiesOptWrap">
         <span id="lblCookies"></span>
         <select id="optCookies">
           <option value=""></option>
@@ -698,12 +926,12 @@
         <span class="tip" id="tipCookies">?</span>
       </label>
     </div>
-
   </section>
 
   <div id="dropzone">
     <p id="dropTitle" style="font-size:16px;color:var(--text);margin:0 0 8px"></p>
     <p id="dropSub" style="margin:0;font-size:13px"></p>
+    <div id="dropScripts" class="drop-scripts"></div>
   </div>
 
   <main id="grid"></main>
@@ -725,36 +953,82 @@
 
   <script>
     const LANG_KEY = 'ig_picker_lang_v1';
+    const EXPECTED_HUB_VERSION = '3.1';
     const GROUP_COLORS = ['#8b5cf6', '#06b6d4', '#f59e0b', '#ec4899', '#10b981', '#f97316'];
+
+    const PLATFORM_ALIASES = {
+      instagram: 'instagram',
+      ig: 'instagram',
+      x: 'x',
+      twitter: 'x',
+      pinterest: 'pinterest',
+      pin: 'pinterest',
+    };
+
+    const PLATFORM_TABS = {
+      instagram: ['all', 'post', 'reel', 'tagged', 'saved', 'story'],
+      x: ['all', 'post', 'reply', 'repost', 'quote', 'media', 'article', 'bookmark'],
+      pinterest: ['all', 'pin', 'board'],
+    };
+
+    const PLATFORM_TYPES = {
+      instagram: ['all', 'image', 'video', 'carousel', 'missing'],
+      x: ['all', 'image', 'video', 'livestream', 'text', 'article', 'quote'],
+      pinterest: ['all', 'image', 'video'],
+    };
 
     const I18N = {
       zh: {
         htmlLang: 'zh-CN',
-        pageTitle: 'IG Manifest Hub — 预览、单选与本地下载',
+        pageTitle: 'Media Manifest Hub — 预览、单选与本地下载',
         langBtn: 'EN',
         importBtn: '导入 JSON',
         refreshHub: '拉取最新抓取',
+        scriptInstallPlaceholder: '🧩 安装/更新本地脚本...',
+        scriptInstallHint: '点击直接在 Tampermonkey 中安装或更新本地最新版脚本（无需推送 GitHub）',
         exportBtn: '导出已选 JSON',
         noManifest: '尚未载入内容',
-        step1: '1. 在 IG 点「发送到总控台」',
-        step2: '2. 勾选要保留的图片/视频',
+        platInstagram: '📸 Instagram',
+        platX: '𝕏 X / Twitter',
+        platPinterest: '📌 Pinterest',
+        step1: '1. 在浏览器脚本点「发送到总控台」',
+        step2: '2. 勾选要保留的内容',
         step3: '3. 点击开始下载',
         offlinePill: '离线模式（运行 start.bat 可直接下载）',
-        tabAll: '全部',
-        tabPost: '帖子',
-        tabReel: '视频',
-        tabTagged: '被标记',
-        tabSaved: '收藏',
-        tabStory: '快拍',
+        tab_all: '全部',
+        tab_post: '帖子',
+        tab_x_post: '原创推文',
+        tab_reply: '回复',
+        tab_repost: '转推',
+        tab_quote: '引用',
+        tab_reel: '视频',
+        tab_tagged: '被标记',
+        tab_saved: '收藏',
+        tab_story: '快拍',
+        tab_media: '本人媒体',
+        tab_article: '长文',
+        tab_bookmark: '书签/点赞',
+        tab_pin: 'Pins',
+        tab_board: '画板',
         colAll: '全部合集',
-        optAll: '所有类型',
-        optImage: '仅单图',
-        optVideo: '仅视频',
-        optCarousel: '仅多图轮播',
-        optMissing: '需高清补全的视频',
+        colAllX: '全部书签夹',
+        colAllPin: '全部画板',
+        opt_all: '所有类型',
+        opt_image: '仅图片',
+        opt_ig_image: '仅单图',
+        opt_video: '仅视频',
+        opt_livestream: '仅直播 (Livestream)',
+        opt_carousel: '仅多图轮播',
+        opt_missing: '需高清补全的视频',
+        opt_text: '仅纯文字',
+        opt_article: '仅长文 (Article)',
+        opt_quote: '仅含引用',
+        lblHideReposts: '隐藏转推',
+        lblHideReplies: '隐藏回复',
+        lblOnlyQuotes: '仅含引用',
         viewExpanded: '展开多图单选：开',
         viewCollapsed: '按帖子折叠显示',
-        searchPh: '搜索编号 / 作者 / 文案 / 合集...',
+        searchPh: '搜索编号 / 作者 / 正文 / 合集...',
         selectVisible: '全选当前',
         invertVisible: '反选',
         clearVisible: '全不选',
@@ -764,10 +1038,27 @@
         tipSplit: '在账号文件夹里自动分出 posts / reels / tagged / saved/<合集> / stories 子目录。',
         lblSaveCaptions: '同时导出文案 (captions.md)',
         tipSaveCaptions: '在账号文件夹生成 captions.md，保存每条帖子的文字、原作者、合集与本地文件链接。',
+        lblXExportMode: '导出模式:',
+        xModeHtml: '图文 + 离线 HTML 阅读页',
+        xModeMd: '图文 + Markdown',
+        xModeMedia: '仅媒体文件',
+        tipXExportMode: '长文与推文可选 Markdown 或带完整排版/视频播放的离线 HTML 阅读页。',
+        lblXImageSize: '图片画质:',
+        xImgOrig: '原图 (orig)',
+        xImgLarge: '大图 (large)',
+        xImgMedium: '中图 (medium)',
+        lblXVideoQuality: '视频画质:',
+        xVidBest: '最高画质',
+        xVid720: '≤ 720p',
+        xVid480: '≤ 480p',
+        lblXSplit: '按分类建子文件夹',
+        lblPinSplit: '按画板建子文件夹',
         advOpen: '▾ 收起高级设置',
         advClosed: '⚙ 高级设置',
         lblDryRun: '仅检查不下载 (Dry Run)',
         tipDryRun: '只统计将下载多少个文件、检查链接是否过期，不会真正写入文件。',
+        lblForce: '强制覆盖重下',
+        tipForce: '即使本地文件夹里已有同名文件也重新下载覆盖。',
         lblOnly: '下载范围:',
         onlyAll: '全部内容',
         onlyDirect: '仅图片/直链视频',
@@ -779,7 +1070,9 @@
         cookiesNone: '不使用（默认）',
         tipCookies: '仅在下载私密账号或登录受限视频失败时选用（Windows 下选 Chrome 需先关闭浏览器）。',
         startDlCount: (n) => `开始下载 (${n} 个文件)`,
+        startDlPostsCount: (p, f) => `开始归档 (${p} 帖 · ${f} 媒体)`,
         startDlDry: (n) => `开始检查 (${n} 个文件)`,
+        startDlDryPosts: (p, f) => `开始检查 (${p} 帖 · ${f} 媒体)`,
         stopDl: '停止下载',
         openFolder: '打开文件夹',
         jobRunning: '正在下载中，请稍候...',
@@ -792,35 +1085,36 @@
         jobStartedBg: (lbl) => `已加入后台下载：${lbl}`,
         jobBadgeRunning: '下载中',
         jobBadgeDone: '完成',
+        jobBadgePartial: '部分失败',
         jobBadgeStopped: '已停',
         jobBadgeErr: '出错',
-        recentPushesTitle: '切换最近推送的清单',
-        staleServerMsg: (v) => `⚠️ 检测到本地总控台服务仍是旧版 (${v || '旧版'})：请关闭黑色终端窗口，用最新 serve.py 覆盖后重新双击 start.bat 启动！`,
-        lblForce: '强制覆盖重下',
-        tipForce: '即使本地文件夹里已有同名文件也重新下载覆盖。',
         jobRetryFailed: '🔄 重试失败项',
         jobRetryAll: '🔄 重新下载',
-        jobBadgePartial: '部分失败',
+        recentPushesTitle: '切换最近推送的清单',
+        staleServerMsg: (v) => `⚠️ 检测到本地总控台服务仍是旧版 (${v || '旧版'})：请关闭黑色终端窗口，重新双击 start.bat 启动最新版 serve.py (v${EXPECTED_HUB_VERSION})！`,
+        platDownloaderMissing: (p) => `ℹ️ 当前平台的本地下载引擎 (${p}) 尚未安装，现支持预览、筛选与导出 JSON；安装对应下载器后即可一键下载。`,
         sumRunning: '⏳ 正在后台下载（日志实时更新中）...',
         sumDownloaded: (n) => `新下载 ${n}`,
         sumSkipped: (n) => `本地已有跳过 ${n}`,
         sumFailed: (n) => `失败 ${n}`,
         sumRemaining: (n) => `未跑剩余 ${n}`,
         diagAllSkipped: '💡 所有选中文件均已存在于本地文件夹，因此自动跳过。若想重新下载，可在「⚙ 高级设置」中勾选「强制覆盖重下」。',
-        diagExpired: '💡 部分图片/直链已过期（HTTP 403/410）：请回到 Instagram 页面重新点一次「2. 发送到总控台」获取新链接，再点下载（已下文件会自动跳过）。',
-        diag429: '💡 触发了 Instagram 限流（HTTP 429）：请稍等 3–5 分钟后点击上方「🔄 重试失败项」，或在高级设置中将「视频分批上限」设为 10。',
+        diagExpired: '💡 部分图片/直链已过期（HTTP 403/410）：请回到原网页重新点一次「发送到总控台」获取新链接，再点下载（已下文件会自动跳过）。',
+        diag429: '💡 触发了平台限流（HTTP 429）：请稍等 3–5 分钟后点击上方「🔄 重试失败项」，或在高级设置中限制分批数量。',
         diagLogin: '💡 被登录墙或私密权限拦截：请在「⚙ 高级设置」中选择「浏览器登录态 (Cookies)」（Windows 选 Chrome 需先关闭浏览器，推荐 Firefox），然后点「🔄 重试失败项」。',
         diagNoYtdlp: '💡 未检测到 yt-dlp：请在终端运行 pip install -U yt-dlp，重启 start.bat 后点「🔄 重试失败项」。',
         diagFfmpeg: '💡 ffmpeg 合并音视频失败：请确认已安装 ffmpeg 且在系统 PATH 中。',
         diagGeneric: '💡 部分视频或媒体下载失败：可先展开下方日志查看具体报错，然后点击「🔄 重试失败项」。',
-        dropTitleHub: '在 Instagram 面板点「2. 发送到总控台」，或将 <code>*_manifest.json</code> 拖到这里',
-        dropSubHub: '已连接本地总控台：勾选后直接点下载，无需打开命令行。',
+        dropTitleHub: '在浏览器脚本点「发送到总控台」，或将 <code>*_manifest.json</code> 拖到这里',
+        dropSubHub: '已连接本地总控台：支持 Instagram / X / Pinterest 清单预览、单选与一键本地下载。',
         dropTitleOffline: '将 <code>*_manifest.json</code> 拖到这里，或点击上方「导入 JSON」',
         dropSubOffline: '当前为离线模式。双击运行 <code>start.bat</code> / <code>start.sh</code> 即可启用一键下载。',
-        modalLink: '打开 IG 原帖',
+        modalLink: '打开原帖',
         modalClose: '关闭',
         modalSelectAll: '全选本帖',
         modalClearAll: '取消本帖',
+        modalTextPostCheck: '保留此纯文帖 / 长文',
+        modalQuoteLabel: (u) => `引用 @${u}`,
         noDate: '无日期',
         estSuffix: ' (估)',
         carouselBadge: (n) => `多图 ${n}`,
@@ -831,10 +1125,17 @@
         ytdlpBadge: '高清视频',
         videoBadge: '视频',
         imageBadge: '图片',
+        badgeArticle: '长文',
+        badgeRepost: '转推',
+        badgeReply: '回复',
+        badgeQuote: '引用',
+        badgeQuotedMedia: '引用媒体',
+        badgeLivestream: '🔴 直播',
+        badgeText: '纯文',
         slideLabel: (i, t, type) => `第 ${i}/${t} 项 · ${type}`,
-        statsHtml: (u, selPosts, totPosts, selFiles, totFiles, visCount) =>
-          `<span class="user-tag">@${u}</span><span class="sep">|</span>已选 <span class="num-strong">${selFiles}</span>/${totFiles} 文件（${selPosts}/${totPosts} 帖）<span class="sep">|</span>当前显示 ${visCount}`,
-        modalTitle: (c, d, n) => `${c} · ${d} · 共 ${n} 项`,
+        statsHtml: (u, selPosts, totPosts, selFiles, totFiles, visPosts, visMedia, visTextOnly) =>
+          `<span class="user-tag">@${u}</span><span class="sep">|</span>已选 <span class="num-strong">${selFiles}</span>/${totFiles} 媒体（${selPosts}/${totPosts} 帖）<span class="sep">|</span>当前 ${visPosts} 帖${(visMedia > 0 || visTextOnly > 0) ? `（${visMedia} 媒体${visTextOnly > 0 ? ` + ${visTextOnly} 纯文` : ''}）` : ''}`,
+        modalTitle: (c, d, n) => `${c} · ${d} · 共 ${n} 媒体`,
         missingNote: '此处仅预览封面，下载时会自动调用 yt-dlp + ffmpeg 获取 1080p 原画视频。',
         errMissingPosts: 'JSON 缺少 posts 数组',
         errLoad: (msg) => '读取 JSON 失败：' + msg,
@@ -842,31 +1143,55 @@
       },
       en: {
         htmlLang: 'en',
-        pageTitle: 'IG Manifest Hub — Pick & Download Locally',
+        pageTitle: 'Media Manifest Hub — Pick & Download Locally',
         langBtn: '中文',
         importBtn: 'Import JSON',
         refreshHub: 'Load Latest',
+        scriptInstallPlaceholder: '🧩 Install/Update Script...',
+        scriptInstallHint: 'Click to install or update the latest local userscript directly in Tampermonkey',
         exportBtn: 'Export Selected JSON',
         noManifest: 'No manifest loaded',
-        step1: '1. Click "Send to Hub" on IG',
-        step2: '2. Pick photos & videos',
+        platInstagram: '📸 Instagram',
+        platX: '𝕏 X / Twitter',
+        platPinterest: '📌 Pinterest',
+        step1: '1. Click "Send to Hub" in browser',
+        step2: '2. Pick posts & media',
         step3: '3. Download locally',
         offlinePill: 'Offline mode (run start.bat / start.sh for direct downloads)',
-        tabAll: 'All',
-        tabPost: 'Posts',
-        tabReel: 'Reels',
-        tabTagged: 'Tagged',
-        tabSaved: 'Saved',
-        tabStory: 'Stories',
+        tab_all: 'All',
+        tab_post: 'Posts',
+        tab_x_post: 'Original Posts',
+        tab_reply: 'Replies',
+        tab_repost: 'Reposts',
+        tab_quote: 'Quotes',
+        tab_reel: 'Reels',
+        tab_tagged: 'Tagged',
+        tab_saved: 'Saved',
+        tab_story: 'Stories',
+        tab_media: 'Own Media',
+        tab_article: 'Articles',
+        tab_bookmark: 'Saves/Likes',
+        tab_pin: 'Pins',
+        tab_board: 'Boards',
         colAll: 'All collections',
-        optAll: 'All types',
-        optImage: 'Single photo',
-        optVideo: 'Video',
-        optCarousel: 'Carousels',
-        optMissing: 'HD Video Queue',
+        colAllX: 'All bookmark folders',
+        colAllPin: 'All boards',
+        opt_all: 'All types',
+        opt_image: 'Images',
+        opt_ig_image: 'Single photo',
+        opt_video: 'Video',
+        opt_livestream: 'Livestreams',
+        opt_carousel: 'Carousels',
+        opt_missing: 'HD Video Queue',
+        opt_text: 'Text only',
+        opt_article: 'Articles',
+        opt_quote: 'With Quote',
+        lblHideReposts: 'Hide Reposts',
+        lblHideReplies: 'Hide Replies',
+        lblOnlyQuotes: 'Quotes Only',
         viewExpanded: 'Expand Carousels: ON',
         viewCollapsed: 'Grouped by Post',
-        searchPh: 'Search code / author / caption...',
+        searchPh: 'Search ID / author / text / folder...',
         selectVisible: 'Select Shown',
         invertVisible: 'Invert',
         clearVisible: 'Unselect Shown',
@@ -876,10 +1201,27 @@
         tipSplit: 'Automatically organize into posts / reels / tagged / saved/<collection> / stories subfolders.',
         lblSaveCaptions: 'Export Captions (captions.md)',
         tipSaveCaptions: 'Also write captions.md with post text, author, collection, and local media links.',
+        lblXExportMode: 'Export Mode:',
+        xModeHtml: 'Posts + Offline HTML Reader',
+        xModeMd: 'Posts + Markdown',
+        xModeMedia: 'Media Only',
+        tipXExportMode: 'Archive text, quotes, and Articles as Markdown or layout-preserving offline HTML.',
+        lblXImageSize: 'Image Size:',
+        xImgOrig: 'Original (orig)',
+        xImgLarge: 'Large (large)',
+        xImgMedium: 'Medium (medium)',
+        lblXVideoQuality: 'Video Quality:',
+        xVidBest: 'Best available',
+        xVid720: '≤ 720p',
+        xVid480: '≤ 480p',
+        lblXSplit: 'Sort into Subfolders',
+        lblPinSplit: 'Sort by Board',
         advOpen: '▾ Hide Advanced',
         advClosed: '⚙ Advanced',
         lblDryRun: 'Dry Run (Check Only)',
         tipDryRun: 'Preview file counts and check for expired URLs without downloading anything.',
+        lblForce: 'Force Re-download',
+        tipForce: 'Download and overwrite even if matching files already exist on disk.',
         lblOnly: 'Scope:',
         onlyAll: 'Everything',
         onlyDirect: 'Photos & direct MP4s only',
@@ -891,7 +1233,9 @@
         cookiesNone: 'None (default)',
         tipCookies: 'Only needed for private/login-gated videos (close Chrome on Windows first).',
         startDlCount: (n) => `Download (${n} files)`,
+        startDlPostsCount: (p, f) => `Archive (${p} posts · ${f} media)`,
         startDlDry: (n) => `Check (${n} files)`,
+        startDlDryPosts: (p, f) => `Check (${p} posts · ${f} media)`,
         stopDl: 'Stop',
         openFolder: 'Open Folder',
         jobRunning: 'Downloading...',
@@ -904,35 +1248,36 @@
         jobStartedBg: (lbl) => `Started in background: ${lbl}`,
         jobBadgeRunning: 'Running',
         jobBadgeDone: 'Done',
+        jobBadgePartial: 'Partial',
         jobBadgeStopped: 'Stopped',
         jobBadgeErr: 'Error',
-        recentPushesTitle: 'Switch between recently pushed manifests',
-        staleServerMsg: (v) => `⚠️ Outdated local serve.py detected (${v || 'old'}): close the terminal window, replace downloader/serve.py, and relaunch start.bat!`,
-        lblForce: 'Force Re-download',
-        tipForce: 'Download and overwrite even if matching files already exist on disk.',
         jobRetryFailed: '🔄 Retry Failed',
         jobRetryAll: '🔄 Retry Job',
-        jobBadgePartial: 'Partial',
+        recentPushesTitle: 'Switch between recently pushed manifests',
+        staleServerMsg: (v) => `⚠️ Outdated local serve.py detected (${v || 'old'}): close the terminal window and relaunch start.bat for serve.py v${EXPECTED_HUB_VERSION}!`,
+        platDownloaderMissing: (p) => `ℹ️ Local downloader for "${p}" is not installed yet. You can preview, filter, and export JSON now; direct downloads activate once its downloader is added.`,
         sumRunning: '⏳ Downloading in background (live log below)...',
         sumDownloaded: (n) => `Downloaded ${n}`,
         sumSkipped: (n) => `Skipped (on disk) ${n}`,
         sumFailed: (n) => `Failed ${n}`,
         sumRemaining: (n) => `Remaining ${n}`,
         diagAllSkipped: '💡 All selected files already exist on disk, so they were skipped. Enable "Force Re-download" under Advanced if you want to overwrite them.',
-        diagExpired: '💡 Some CDN URLs expired (HTTP 403/410): click "2. Send to Hub" on Instagram again to refresh links, then re-run (existing files are skipped).',
-        diag429: '💡 Hit Instagram rate limit (HTTP 429): wait 3–5 minutes and click "🔄 Retry Failed", or set "Video batch cap" to 10 in Advanced.',
+        diagExpired: '💡 Some CDN URLs expired (HTTP 403/410): click "Send to Hub" in the browser again to refresh links, then re-run (existing files are skipped).',
+        diag429: '💡 Hit rate limit (HTTP 429): wait 3–5 minutes and click "🔄 Retry Failed", or lower batch size in Advanced.',
         diagLogin: '💡 Blocked by login wall / private media: choose Browser Cookies in Advanced (close Chrome on Windows first, or use Firefox) and click "🔄 Retry Failed".',
         diagNoYtdlp: '💡 yt-dlp not found: run "pip install -U yt-dlp", restart start.bat, then click "🔄 Retry Failed".',
         diagFfmpeg: '💡 ffmpeg merge error: verify ffmpeg is installed and on PATH.',
         diagGeneric: '💡 Some items failed: check the log below for details and click "🔄 Retry Failed".',
-        dropTitleHub: 'Click "2. Send to Hub" on Instagram, or drop <code>*_manifest.json</code> here',
-        dropSubHub: 'Connected to Local Control Hub: pick items and download directly — no terminal needed.',
+        dropTitleHub: 'Click "Send to Hub" in your browser userscript, or drop <code>*_manifest.json</code> here',
+        dropSubHub: 'Connected to Local Control Hub: preview, filter, and download Instagram / X / Pinterest manifests.',
         dropTitleOffline: 'Drop <code>*_manifest.json</code> here, or click "Import JSON" above',
         dropSubOffline: 'Running in offline mode. Launch <code>start.bat</code> / <code>start.sh</code> for direct downloads.',
-        modalLink: 'Open on IG',
+        modalLink: 'Open Original',
         modalClose: 'Close',
         modalSelectAll: 'Select All in Post',
         modalClearAll: 'Unselect Post',
+        modalTextPostCheck: 'Keep this text post / article',
+        modalQuoteLabel: (u) => `Quoted @${u}`,
         noDate: 'No date',
         estSuffix: ' (est.)',
         carouselBadge: (n) => `Album ${n}`,
@@ -943,10 +1288,17 @@
         ytdlpBadge: 'HD Video',
         videoBadge: 'Video',
         imageBadge: 'Photo',
+        badgeArticle: 'Article',
+        badgeRepost: 'Repost',
+        badgeReply: 'Reply',
+        badgeQuote: 'Quote',
+        badgeQuotedMedia: 'Quoted Media',
+        badgeLivestream: '🔴 Live',
+        badgeText: 'Text',
         slideLabel: (i, t, type) => `Slide ${i}/${t} · ${type}`,
-        statsHtml: (u, selPosts, totPosts, selFiles, totFiles, visCount) =>
-          `<span class="user-tag">@${u}</span><span class="sep">|</span>Picked <span class="num-strong">${selFiles}</span>/${totFiles} files (${selPosts}/${totPosts} posts)<span class="sep">|</span>Showing ${visCount}`,
-        modalTitle: (c, d, n) => `${c} · ${d} · ${n} items`,
+        statsHtml: (u, selPosts, totPosts, selFiles, totFiles, visPosts, visMedia, visTextOnly) =>
+          `<span class="user-tag">@${u}</span><span class="sep">|</span>Picked <span class="num-strong">${selFiles}</span>/${totFiles} media (${selPosts}/${totPosts} posts)<span class="sep">|</span>Showing ${visPosts} posts${(visMedia > 0 || visTextOnly > 0) ? ` (${visMedia} media${visTextOnly > 0 ? ` + ${visTextOnly} text` : ''})` : ''}`,
+        modalTitle: (c, d, n) => `${c} · ${d} · ${n} media`,
         missingNote: 'Cover preview only. Downloading fetches 1080p HD via yt-dlp + ffmpeg.',
         errMissingPosts: 'JSON is missing a posts array',
         errLoad: (msg) => 'Failed to load JSON: ' + msg,
@@ -962,18 +1314,30 @@
       return (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
     }
 
+    function normalizePlatform(val) {
+      const k = String(val || '').trim().toLowerCase();
+      return PLATFORM_ALIASES[k] || 'instagram';
+    }
+
     const state = {
       lang: detectLang(),
       hubMode: false,
+      hubVersion: '',
       env: null,
+      supportedPlatforms: { instagram: true, x: false, pinterest: false },
+      userscripts: [],
       manifest: null,
+      platform: 'instagram',
       manifestId: null,
       recentManifests: [],
       tab: 'all',
       typeFilter: 'all',
       collectionFilter: 'all',
+      hideReposts: false,
+      hideReplies: false,
+      onlyQuotes: false,
       search: '',
-      expandCarousels: true, // Default ON: multi-item posts shown adjacent with shared group banner!
+      expandCarousels: true,
       showAdv: false,
       activeModalPost: null,
       jobs: [],
@@ -995,6 +1359,45 @@
     const downloadPanel = $('#downloadPanel');
     const jobsSection = $('#jobsSection');
     const jobsLogBox = $('#jobsLogBox');
+
+    function getPostId(p) {
+      return String(p.shortcode || p.id || '');
+    }
+
+    function getPostText(p) {
+      return String(p.text || p.caption || '');
+    }
+
+    function getPostCollections(p) {
+      const cols = new Set();
+      for (const c of p.collections || []) if (c) cols.add(String(c));
+      if (p.collection_name) cols.add(String(p.collection_name));
+      if (p.folder_name) cols.add(String(p.folder_name));
+      if (p.board_name) cols.add(String(p.board_name));
+      return Array.from(cols);
+    }
+
+    function getPostPrimaryCollection(p) {
+      return String(p.collection_name || p.folder_name || p.board_name || (p.collections && p.collections[0]) || '');
+    }
+
+    function getPostUrl(p, plat) {
+      if (p.url && /^https?:\/\//i.test(p.url)) return p.url;
+      const code = getPostId(p);
+      if (plat === 'x') {
+        const author = p.original_author || p.owner_username || state.manifest?.username || 'i';
+        return `https://x.com/${encodeURIComponent(author)}/status/${encodeURIComponent(code)}`;
+      }
+      if (plat === 'pinterest') {
+        return `https://www.pinterest.com/pin/${encodeURIComponent(code)}/`;
+      }
+      const kind = (p.sources || []).includes('reel') ? 'reel' : 'p';
+      return `https://www.instagram.com/${kind}/${encodeURIComponent(code)}/`;
+    }
+
+    function getMediaThumb(m) {
+      return m.thumbnail_url || m.url || m.base_url || '';
+    }
 
     function isMediaSelected(post, m) {
       return post.selected !== false && m.selected !== false;
@@ -1020,16 +1423,24 @@
       for (const p of posts) {
         const media = p.media || [];
         totFiles += media.length;
-        let postHasSel = false;
-        for (const m of media) {
-          if (isMediaSelected(p, m)) {
-            selFiles++;
-            postHasSel = true;
+        if (media.length === 0) {
+          if (p.selected !== false) selPosts++;
+        } else {
+          let postHasSel = false;
+          for (const m of media) {
+            if (isMediaSelected(p, m)) {
+              selFiles++;
+              postHasSel = true;
+            }
           }
+          if (postHasSel) selPosts++;
         }
-        if (postHasSel) selPosts++;
       }
       return { selPosts, totPosts: posts.length, selFiles, totFiles };
+    }
+
+    function isCurrentPlatformDownloadReady() {
+      return !state.hubMode || state.supportedPlatforms[state.platform] !== false;
     }
 
     function updateSteps() {
@@ -1068,11 +1479,134 @@
       }
     }
 
+    function renderUserscriptInstallers() {
+      const sel = $('#scriptInstallSelect');
+      const dropBox = $('#dropScripts');
+      const t = getT();
+      const list = Array.isArray(state.userscripts) ? state.userscripts : [];
+      if (!state.hubMode || list.length === 0) {
+        sel.style.display = 'none';
+        dropBox.classList.remove('visible');
+        return;
+      }
+      sel.innerHTML = '';
+      const ph = document.createElement('option');
+      ph.value = '';
+      ph.textContent = t.scriptInstallPlaceholder;
+      sel.appendChild(ph);
+      for (const s of list) {
+        const opt = document.createElement('option');
+        opt.value = s.url;
+        opt.textContent = `${s.filename}${s.version ? ` (v${s.version})` : ''}`;
+        sel.appendChild(opt);
+      }
+      sel.value = '';
+      sel.title = t.scriptInstallHint;
+      sel.style.display = 'inline-block';
+
+      dropBox.innerHTML = '';
+      for (const s of list) {
+        const a = document.createElement('a');
+        a.className = 'script-install-link';
+        a.href = s.url;
+        a.target = '_blank';
+        a.rel = 'noreferrer';
+        a.title = t.scriptInstallHint;
+        a.textContent = `🧩 ${s.filename}${s.version ? ` v${s.version}` : ''}`;
+        dropBox.appendChild(a);
+      }
+      dropBox.classList.add('visible');
+    }
+
+    function renderPlatformBadge() {
+      const badge = $('#platformBadge');
+      if (!state.manifest) {
+        badge.style.display = 'none';
+        return;
+      }
+      const t = getT();
+      const map = { instagram: t.platInstagram, x: t.platX, pinterest: t.platPinterest };
+      badge.className = `platform-badge ${state.platform}`;
+      badge.textContent = map[state.platform] || t.platInstagram;
+      badge.style.display = 'inline-flex';
+    }
+
+    function renderPlatformControls() {
+      const t = getT();
+      const plat = state.platform;
+
+      // Dynamic tabs with exact post counts per tab
+      const tabBar = $('#tabBar');
+      const tabs = PLATFORM_TABS[plat] || PLATFORM_TABS.instagram;
+      if (!tabs.includes(state.tab)) state.tab = 'all';
+      tabBar.innerHTML = '';
+      const allPosts = state.manifest?.posts || [];
+      for (const tabKey of tabs) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `tab${state.tab === tabKey ? ' active' : ''}`;
+        btn.dataset.tab = tabKey;
+        const i18nKey = plat === 'x' && tabKey === 'post' ? 'tab_x_post' : `tab_${tabKey}`;
+        const baseLbl = t[i18nKey] || tabKey;
+        if (state.manifest) {
+          const cnt = tabKey === 'all' ? allPosts.length : allPosts.filter((p) => postMatchesTab(p, tabKey, plat)).length;
+          btn.textContent = `${baseLbl} (${cnt})`;
+        } else {
+          btn.textContent = baseLbl;
+        }
+        btn.onclick = () => {
+          state.tab = tabKey;
+          renderPlatformControls();
+          renderGrid();
+        };
+        tabBar.appendChild(btn);
+      }
+
+      // Dynamic type filter
+      const typeSel = $('#typeFilter');
+      const types = PLATFORM_TYPES[plat] || PLATFORM_TYPES.instagram;
+      if (!types.includes(state.typeFilter)) state.typeFilter = 'all';
+      typeSel.innerHTML = '';
+      for (const tk of types) {
+        const opt = document.createElement('option');
+        opt.value = tk;
+        const i18nKey = plat === 'instagram' && tk === 'image' ? 'opt_ig_image' : `opt_${tk}`;
+        opt.textContent = t[i18nKey] || tk;
+        typeSel.appendChild(opt);
+      }
+      typeSel.value = state.typeFilter;
+
+      // X-specific filter chips
+      $('#xFilterWrap').style.display = plat === 'x' ? 'inline-flex' : 'none';
+
+      // Platform-specific download options
+      $('#igOpts').style.display = plat === 'instagram' ? 'inline-flex' : 'none';
+      $('#xOpts').style.display = plat === 'x' ? 'inline-flex' : 'none';
+      $('#pinOpts').style.display = plat === 'pinterest' ? 'inline-flex' : 'none';
+      $('#igAdvOpts').style.display = plat === 'instagram' ? 'inline-flex' : 'none';
+      $('#cookiesOptWrap').style.display = plat === 'pinterest' ? 'none' : 'inline-flex';
+
+      const notice = $('#platformNoticeBanner');
+      if (state.manifest && state.hubMode && !isCurrentPlatformDownloadReady()) {
+        notice.textContent = t.platDownloaderMissing(plat);
+        notice.classList.add('visible');
+      } else {
+        notice.classList.remove('visible');
+      }
+    }
+
     function updateStartButtonLabel() {
       const t = getT();
-      const { selFiles } = countSelection();
+      const { selPosts, selFiles } = countSelection();
       const isDry = $('#optDryRun').checked;
-      $('#startDlBtn').textContent = isDry ? t.startDlDry(selFiles) : t.startDlCount(selFiles);
+      const isXTextMode = state.platform === 'x' && $('#optXExportMode').value !== 'media';
+      if (isXTextMode) {
+        $('#startDlBtn').textContent = isDry
+          ? t.startDlDryPosts(selPosts, selFiles)
+          : t.startDlPostsCount(selPosts, selFiles);
+      } else {
+        $('#startDlBtn').textContent = isDry ? t.startDlDry(selFiles) : t.startDlCount(selFiles);
+      }
     }
 
     function applyStaticLang() {
@@ -1086,20 +1620,14 @@
       $('#step1').textContent = t.step1;
       $('#step2').textContent = t.step2;
       $('#step3').textContent = t.step3;
-      $('#tabAll').textContent = t.tabAll;
-      $('#tabPost').textContent = t.tabPost;
-      $('#tabReel').textContent = t.tabReel;
-      $('#tabTagged').textContent = t.tabTagged;
-      $('#tabSaved').textContent = t.tabSaved;
-      $('#tabStory').textContent = t.tabStory;
+
+      renderPlatformBadge();
+      renderPlatformControls();
       refreshCollectionFilter();
 
-      const opts = $('#typeFilter').options;
-      opts[0].textContent = t.optAll;
-      opts[1].textContent = t.optImage;
-      opts[2].textContent = t.optVideo;
-      opts[3].textContent = t.optCarousel;
-      opts[4].textContent = t.optMissing;
+      $('#lblHideReposts').textContent = t.lblHideReposts;
+      $('#lblHideReplies').textContent = t.lblHideReplies;
+      $('#lblOnlyQuotes').textContent = t.lblOnlyQuotes;
 
       $('#viewModeBtn').textContent = state.expandCarousels ? t.viewExpanded : t.viewCollapsed;
       $('#viewModeBtn').classList.toggle('active', state.expandCarousels);
@@ -1109,14 +1637,40 @@
       $('#invertVisibleBtn').textContent = t.invertVisible;
       $('#clearVisibleBtn').textContent = t.clearVisible;
 
+      // IG options
       $('#lblPreferYtdlp').textContent = t.lblPreferYtdlp;
       $('#tipPreferYtdlp').title = t.tipPreferYtdlp;
       $('#lblSplit').textContent = t.lblSplit;
       $('#tipSplit').title = t.tipSplit;
       $('#lblSaveCaptions').textContent = t.lblSaveCaptions;
       $('#tipSaveCaptions').title = t.tipSaveCaptions;
-      $('#advToggleBtn').textContent = state.showAdv ? t.advOpen : t.advClosed;
 
+      // X options
+      $('#lblXExportMode').textContent = t.lblXExportMode;
+      $('#tipXExportMode').title = t.tipXExportMode;
+      const xModeOpts = $('#optXExportMode').options;
+      xModeOpts[0].textContent = t.xModeHtml;
+      xModeOpts[1].textContent = t.xModeMd;
+      xModeOpts[2].textContent = t.xModeMedia;
+
+      $('#lblXImageSize').textContent = t.lblXImageSize;
+      const xImgOpts = $('#optXImageSize').options;
+      xImgOpts[0].textContent = t.xImgOrig;
+      xImgOpts[1].textContent = t.xImgLarge;
+      xImgOpts[2].textContent = t.xImgMedium;
+
+      $('#lblXVideoQuality').textContent = t.lblXVideoQuality;
+      const xVidOpts = $('#optXVideoQuality').options;
+      xVidOpts[0].textContent = t.xVidBest;
+      xVidOpts[1].textContent = t.xVid720;
+      xVidOpts[2].textContent = t.xVid480;
+      $('#lblXSplit').textContent = t.lblXSplit;
+
+      // Pinterest options
+      $('#lblPinSplit').textContent = t.lblPinSplit;
+
+      // Advanced
+      $('#advToggleBtn').textContent = state.showAdv ? t.advOpen : t.advClosed;
       $('#lblDryRun').textContent = t.lblDryRun;
       $('#tipDryRun').title = t.tipDryRun;
       $('#lblForce').textContent = t.lblForce;
@@ -1150,6 +1704,7 @@
       $('#modalClearAll').textContent = t.modalClearAll;
       updateStartButtonLabel();
       renderEnvPills();
+      renderUserscriptInstallers();
     }
 
     function fmtDate(ts) {
@@ -1159,8 +1714,17 @@
     }
 
     const isCarousel = (p) => (p.media || []).length > 1;
-    const hasVideo = (p) => (p.media || []).some((m) => m.type === 'video');
+    const hasLivestream = (p) =>
+      Boolean(p.is_livestream) ||
+      (p.media_kinds || []).includes('livestream') ||
+      (p.media || []).some((m) => m.media_kind === 'livestream');
+    const hasVideo = (p) => (p.media || []).some((m) => m.type === 'video' && m.media_kind !== 'livestream');
+    const hasImage = (p) => (p.media || []).some((m) => m.type === 'image');
     const hasMissingVideo = (p) => (p.media || []).some((m) => m.missing_url);
+    const isArticlePost = (p) =>
+      p.product_type === 'article' ||
+      (p.sources || []).includes('article') ||
+      (Array.isArray(p.blocks) && p.blocks.length > 0);
 
     function refreshCollectionFilter() {
       const sel = $('#collectionFilter');
@@ -1168,8 +1732,7 @@
       const t = getT();
       const cols = new Set();
       for (const p of state.manifest?.posts || []) {
-        for (const c of p.collections || []) if (c) cols.add(c);
-        if (p.collection_name) cols.add(p.collection_name);
+        for (const c of getPostCollections(p)) cols.add(c);
       }
       if (cols.size === 0) {
         sel.style.display = 'none';
@@ -1180,7 +1743,8 @@
       sel.innerHTML = '';
       const allOpt = document.createElement('option');
       allOpt.value = 'all';
-      allOpt.textContent = `${t.colAll} (${cols.size})`;
+      const allLabel = state.platform === 'x' ? t.colAllX : state.platform === 'pinterest' ? t.colAllPin : t.colAll;
+      allOpt.textContent = `${allLabel} (${cols.size})`;
       sel.appendChild(allOpt);
       for (const c of Array.from(cols).sort()) {
         const o = document.createElement('option');
@@ -1193,22 +1757,71 @@
       sel.style.display = 'inline-block';
     }
 
+    function postMatchesTab(p, tab, plat) {
+      if (tab === 'all') return true;
+      const sources = p.sources || [plat === 'pinterest' ? 'pin' : 'post'];
+      if (plat === 'x') {
+        const isArt = isArticlePost(p);
+        const isRt = p.category === 'repost' || Boolean(p.is_repost);
+        const isRep = p.category === 'reply' || (!isRt && Boolean(p.is_reply));
+        const isQ = Boolean(p.is_quote || p.quoted_post);
+        if (tab === 'post') return !isRt && !isRep && !isArt;
+        if (tab === 'reply') return isRep;
+        if (tab === 'repost') return isRt;
+        if (tab === 'quote') return isQ;
+        if (tab === 'media') return !isRt && (p.media || []).some((m) => !m.from_quote);
+        if (tab === 'article') return isArt;
+        if (tab === 'bookmark') return sources.includes('bookmark') || sources.includes('like') || sources.includes('saved');
+        return sources.includes(tab);
+      }
+      if (plat === 'pinterest') {
+        if (tab === 'board') return Boolean(p.board_name || p.collection_name) || sources.includes('board');
+        return sources.includes(tab) || tab === 'pin';
+      }
+      return sources.includes(tab);
+    }
+
     function getVisiblePosts() {
       if (!state.manifest) return [];
       const q = state.search.trim().toLowerCase();
+      const plat = state.platform;
       return state.manifest.posts.filter((p) => {
-        const sources = p.sources || ['post'];
-        if (state.tab !== 'all' && !sources.includes(state.tab)) return false;
+        if (!postMatchesTab(p, state.tab, plat)) return false;
+
+        if (plat === 'x') {
+          if (state.hideReposts && p.is_repost) return false;
+          if (state.hideReplies && p.is_reply) return false;
+          if (state.onlyQuotes && !p.is_quote && !p.quoted_post) return false;
+        }
+
         if (state.collectionFilter !== 'all') {
-          const pCols = p.collections && p.collections.length ? p.collections : (p.collection_name ? [p.collection_name] : []);
+          const pCols = getPostCollections(p);
           if (!pCols.includes(state.collectionFilter)) return false;
         }
-        if (state.typeFilter === 'image' && (isCarousel(p) || hasVideo(p))) return false;
+
+        if (state.typeFilter === 'image') {
+          if (plat === 'instagram' && (isCarousel(p) || hasVideo(p))) return false;
+          if (plat !== 'instagram' && !hasImage(p)) return false;
+        }
         if (state.typeFilter === 'video' && !hasVideo(p)) return false;
+        if (state.typeFilter === 'livestream' && !hasLivestream(p)) return false;
         if (state.typeFilter === 'carousel' && !isCarousel(p)) return false;
         if (state.typeFilter === 'missing' && !hasMissingVideo(p)) return false;
+        if (state.typeFilter === 'text' && (p.media || []).length > 0) return false;
+        if (state.typeFilter === 'article' && !isArticlePost(p)) return false;
+        if (state.typeFilter === 'quote' && !p.is_quote && !p.quoted_post) return false;
+
         if (q) {
-          const hay = `${p.shortcode} ${p.owner_username || ''} ${p.collection_name || ''} ${p.caption || ''}`.toLowerCase();
+          const hay = [
+            getPostId(p),
+            p.owner_username || '',
+            p.original_author || '',
+            p.reposted_by || '',
+            getPostPrimaryCollection(p),
+            p.title || '',
+            getPostText(p),
+            p.quoted_post?.text || '',
+          ].join(' ').toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -1227,14 +1840,32 @@
       }
       const { selPosts, totPosts, selFiles, totFiles } = countSelection();
       const visPosts = getVisiblePosts();
-      const visCount = state.expandCarousels
-        ? visPosts.reduce((s, p) => s + (p.media || []).length, 0)
-        : visPosts.length;
+      let visMedia = 0;
+      let visTextOnly = 0;
+      for (const p of visPosts) {
+        const cnt = (p.media || []).length;
+        if (cnt > 0) visMedia += cnt;
+        else visTextOnly++;
+      }
 
       statsEl.className = 'summary-bar';
-      statsEl.innerHTML = t.statsHtml(state.manifest.username, selPosts, totPosts, selFiles, totFiles, visCount);
-      exportBtn.disabled = selFiles === 0;
-      $('#startDlBtn').disabled = !state.hubMode || selFiles === 0 || state.startingDownload;
+      statsEl.innerHTML = t.statsHtml(
+        state.manifest.username || 'user',
+        selPosts,
+        totPosts,
+        selFiles,
+        totFiles,
+        visPosts.length,
+        visMedia,
+        visTextOnly
+      );
+
+      const hasExportable = state.platform === 'instagram' ? selFiles > 0 : (selFiles > 0 || selPosts > 0);
+      const isXMediaOnly = state.platform === 'x' && $('#optXExportMode').value === 'media';
+      const hasDownloadable = (state.platform === 'instagram' || isXMediaOnly) ? selFiles > 0 : (selFiles > 0 || selPosts > 0);
+
+      exportBtn.disabled = !hasExportable;
+      $('#startDlBtn').disabled = !state.hubMode || !isCurrentPlatformDownloadReady() || !hasDownloadable || state.startingDownload;
       $('#openFolderBtn').disabled = !state.hubMode || !state.manifest.username;
       updateStartButtonLabel();
     }
@@ -1248,13 +1879,153 @@
         }
       }
       state.manifest = data;
+      state.platform = normalizePlatform(data.platform);
+      state.tab = 'all';
+      state.typeFilter = 'all';
       state.collectionFilter = 'all';
+      state.hideReposts = false;
+      state.hideReplies = false;
+      state.onlyQuotes = false;
+      $('#fltHideReposts').checked = false;
+      $('#fltHideReplies').checked = false;
+      $('#fltOnlyQuotes').checked = false;
+
+      renderPlatformBadge();
+      renderPlatformControls();
       refreshCollectionFilter();
       dropzone.style.display = 'none';
       controls.style.display = 'flex';
       if (state.hubMode) downloadPanel.classList.add('visible');
       updateSteps();
       renderGrid();
+    }
+
+    function appendPlatformPostBadges(badges, p) {
+      const t = getT();
+      if (isArticlePost(p)) {
+        const b = document.createElement('span');
+        b.className = 'badge article';
+        b.textContent = t.badgeArticle;
+        badges.appendChild(b);
+      }
+      if (p.is_repost) {
+        const b = document.createElement('span');
+        b.className = 'badge repost';
+        b.textContent = t.badgeRepost;
+        badges.appendChild(b);
+      }
+      if (p.is_reply) {
+        const b = document.createElement('span');
+        b.className = 'badge reply';
+        b.textContent = t.badgeReply;
+        badges.appendChild(b);
+      }
+      if (p.is_quote || p.quoted_post) {
+        const b = document.createElement('span');
+        b.className = 'badge quote';
+        b.textContent = t.badgeQuote;
+        badges.appendChild(b);
+      }
+      if (hasLivestream(p)) {
+        const b = document.createElement('span');
+        b.className = 'badge live';
+        b.textContent = t.badgeLivestream;
+        badges.appendChild(b);
+      }
+    }
+
+    function buildCardMeta(p) {
+      const t = getT();
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const owner = p.original_author || p.owner_username || '';
+      const showOwner = owner && owner.toLowerCase() !== (state.manifest?.username || '').toLowerCase();
+      const primaryCol = getPostPrimaryCollection(p);
+      if (showOwner || primaryCol) {
+        const sub = document.createElement('div');
+        sub.className = 'sub-row';
+        const ownSpan = document.createElement('span');
+        ownSpan.textContent = showOwner ? `@${owner}` : '';
+        sub.appendChild(ownSpan);
+        if (primaryCol) {
+          const chip = document.createElement('span');
+          chip.className = 'col-chip';
+          chip.title = primaryCol;
+          chip.textContent = primaryCol;
+          sub.appendChild(chip);
+        }
+        meta.appendChild(sub);
+      }
+      const codeSpan = document.createElement('span');
+      codeSpan.className = 'code';
+      codeSpan.textContent = p.title ? `${p.title}` : getPostId(p);
+      const dateSpan = document.createElement('span');
+      dateSpan.className = 'date';
+      dateSpan.textContent = `${fmtDate(p.taken_at)}${p.taken_at_source === 'pk_estimated' ? t.estSuffix : ''}`;
+      const txt = getPostText(p);
+      if (txt) meta.title = txt.slice(0, 300);
+      meta.append(codeSpan, dateSpan);
+      return meta;
+    }
+
+    function buildTextPostCard(p) {
+      const t = getT();
+      const selected = p.selected !== false;
+      const card = document.createElement('div');
+      card.className = `card ${selected ? 'selected' : 'unselected'}`;
+
+      const wrap = document.createElement('div');
+      wrap.className = 'thumb-wrap';
+      wrap.onclick = (e) => {
+        if (e.target.tagName === 'INPUT') return;
+        openModal(p);
+      };
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'check-overlay';
+      cb.checked = selected;
+      cb.onchange = () => {
+        p.selected = cb.checked;
+        card.className = `card ${cb.checked ? 'selected' : 'unselected'}`;
+        updateStats();
+      };
+      wrap.appendChild(cb);
+
+      const badges = document.createElement('div');
+      badges.className = 'badges';
+      appendPlatformPostBadges(badges, p);
+      if (badges.childElementCount === 0) {
+        const b = document.createElement('span');
+        b.className = 'badge';
+        b.textContent = t.badgeText;
+        badges.appendChild(b);
+      }
+      wrap.appendChild(badges);
+
+      const preview = document.createElement('div');
+      preview.className = 'text-preview';
+      if (p.title) {
+        const titleEl = document.createElement('div');
+        titleEl.className = 'text-preview-title';
+        titleEl.textContent = p.title;
+        preview.appendChild(titleEl);
+      }
+      const bodyEl = document.createElement('div');
+      bodyEl.className = 'text-preview-body';
+      bodyEl.textContent = getPostText(p) || (p.blocks?.[0]?.text || '');
+      preview.appendChild(bodyEl);
+
+      if (p.quoted_post && (p.quoted_post.text || p.quoted_post.author)) {
+        const qEl = document.createElement('div');
+        qEl.className = 'text-preview-quote';
+        qEl.textContent = `@${p.quoted_post.author || 'quote'}: ${p.quoted_post.text || ''}`;
+        preview.appendChild(qEl);
+      }
+
+      wrap.appendChild(preview);
+      card.append(wrap, buildCardMeta(p));
+      return card;
     }
 
     function buildSingleCard(p, m, mIdx, totalInPost, grpColor) {
@@ -1299,8 +2070,8 @@
       const img = document.createElement('img');
       img.loading = 'lazy';
       img.referrerPolicy = 'no-referrer';
-      img.src = m.thumbnail_url || m.url || '';
-      img.alt = p.shortcode;
+      img.src = getMediaThumb(m);
+      img.alt = getPostId(p);
       wrap.appendChild(img);
 
       const cb = document.createElement('input');
@@ -1318,6 +2089,13 @@
 
       const badges = document.createElement('div');
       badges.className = 'badges';
+      if (mIdx === 0) appendPlatformPostBadges(badges, p);
+      if (m.from_quote) {
+        const b = document.createElement('span');
+        b.className = 'badge quote';
+        b.textContent = t.badgeQuotedMedia;
+        badges.appendChild(b);
+      }
       if (m.missing_url) {
         const b = document.createElement('span');
         b.className = 'badge warn';
@@ -1331,40 +2109,14 @@
       }
       wrap.appendChild(badges);
 
-      const meta = document.createElement('div');
-      meta.className = 'meta';
-      const showOwner = p.owner_username && p.owner_username.toLowerCase() !== (state.manifest?.username || '').toLowerCase();
-      if (showOwner || p.collection_name) {
-        const sub = document.createElement('div');
-        sub.className = 'sub-row';
-        const ownSpan = document.createElement('span');
-        ownSpan.textContent = showOwner ? `@${p.owner_username}` : '';
-        sub.appendChild(ownSpan);
-        if (p.collection_name) {
-          const chip = document.createElement('span');
-          chip.className = 'col-chip';
-          chip.title = p.collection_name;
-          chip.textContent = p.collection_name;
-          sub.appendChild(chip);
-        }
-        meta.appendChild(sub);
-      }
-      const codeSpan = document.createElement('span');
-      codeSpan.className = 'code';
-      codeSpan.textContent = p.shortcode;
-      const dateSpan = document.createElement('span');
-      dateSpan.className = 'date';
-      dateSpan.textContent = `${fmtDate(p.taken_at)}${p.taken_at_source === 'pk_estimated' ? t.estSuffix : ''}`;
-      if (p.caption) meta.title = p.caption.slice(0, 300);
-      meta.append(codeSpan, dateSpan);
-
-      card.append(wrap, meta);
+      card.append(wrap, buildCardMeta(p));
       return card;
     }
 
     function buildCollapsedPostCard(p) {
       const t = getT();
       const media = p.media || [];
+      if (media.length === 0) return buildTextPostCard(p);
       const m0 = media[0] || {};
       const selCount = media.filter((m) => isMediaSelected(p, m)).length;
       const selected = selCount > 0;
@@ -1382,8 +2134,8 @@
       const img = document.createElement('img');
       img.loading = 'lazy';
       img.referrerPolicy = 'no-referrer';
-      img.src = m0.thumbnail_url || m0.url || '';
-      img.alt = p.shortcode;
+      img.src = getMediaThumb(m0);
+      img.alt = getPostId(p);
       wrap.appendChild(img);
 
       const cb = document.createElement('input');
@@ -1399,6 +2151,7 @@
 
       const badges = document.createElement('div');
       badges.className = 'badges';
+      appendPlatformPostBadges(badges, p);
       if (media.length > 1) {
         const b = document.createElement('span');
         b.className = selCount > 0 && selCount < media.length ? 'badge partial' : 'badge';
@@ -1420,34 +2173,7 @@
       }
       wrap.appendChild(badges);
 
-      const meta = document.createElement('div');
-      meta.className = 'meta';
-      const showOwner = p.owner_username && p.owner_username.toLowerCase() !== (state.manifest?.username || '').toLowerCase();
-      if (showOwner || p.collection_name) {
-        const sub = document.createElement('div');
-        sub.className = 'sub-row';
-        const ownSpan = document.createElement('span');
-        ownSpan.textContent = showOwner ? `@${p.owner_username}` : '';
-        sub.appendChild(ownSpan);
-        if (p.collection_name) {
-          const chip = document.createElement('span');
-          chip.className = 'col-chip';
-          chip.title = p.collection_name;
-          chip.textContent = p.collection_name;
-          sub.appendChild(chip);
-        }
-        meta.appendChild(sub);
-      }
-      const codeSpan = document.createElement('span');
-      codeSpan.className = 'code';
-      codeSpan.textContent = p.shortcode;
-      const dateSpan = document.createElement('span');
-      dateSpan.className = 'date';
-      dateSpan.textContent = `${fmtDate(p.taken_at)}${p.taken_at_source === 'pk_estimated' ? t.estSuffix : ''}`;
-      if (p.caption) meta.title = p.caption.slice(0, 300);
-      meta.append(codeSpan, dateSpan);
-
-      card.append(wrap, meta);
+      card.append(wrap, buildCardMeta(p));
       return card;
     }
 
@@ -1463,7 +2189,9 @@
 
       for (const p of posts) {
         const media = p.media || [];
-        if (state.expandCarousels) {
+        if (media.length === 0) {
+          frag.appendChild(buildTextPostCard(p));
+        } else if (state.expandCarousels) {
           const grpColor = media.length > 1 ? GROUP_COLORS[groupIdx++ % GROUP_COLORS.length] : null;
           media.forEach((m, idx) => {
             frag.appendChild(buildSingleCard(p, m, idx, media.length, grpColor));
@@ -1477,74 +2205,154 @@
       updateStats();
     }
 
+    function buildModalMediaSlide(post, m, idx, total) {
+      const t = getT();
+      const selected = isMediaSelected(post, m);
+      const slide = document.createElement('div');
+      slide.className = `modal-slide ${selected ? '' : 'unselected'}`;
+
+      const bar = document.createElement('div');
+      bar.className = 'modal-slide-bar';
+
+      const lbl = document.createElement('label');
+      lbl.style.cssText = 'display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:#e2e8f0;font-weight:600;';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = selected;
+      cb.style.cssText = 'width:16px;height:16px;accent-color:#3b82f6;cursor:pointer;';
+      cb.onchange = () => {
+        m.selected = cb.checked;
+        syncPostSelectedFlag(post);
+        slide.className = `modal-slide ${cb.checked ? '' : 'unselected'}`;
+        renderGrid();
+      };
+      const typeText = (m.from_quote ? `${t.badgeQuotedMedia} · ` : '') + (m.type === 'video' ? (m.missing_url ? t.ytdlpBadge : t.videoBadge) : t.imageBadge);
+      const span = document.createElement('span');
+      span.textContent = t.slideLabel(idx + 1, total, typeText);
+      lbl.append(cb, span);
+      bar.appendChild(lbl);
+      slide.appendChild(bar);
+
+      const bestVidUrl = m.url || (Array.isArray(m.variants) && m.variants[0]?.url) || '';
+      if (m.type === 'video' && !m.missing_url && bestVidUrl) {
+        const v = document.createElement('video');
+        v.src = bestVidUrl;
+        v.controls = true;
+        v.preload = 'metadata';
+        if (m.thumbnail_url) v.poster = m.thumbnail_url;
+        slide.appendChild(v);
+      } else {
+        const img = document.createElement('img');
+        img.referrerPolicy = 'no-referrer';
+        img.src = m.url || m.base_url || m.thumbnail_url || '';
+        slide.appendChild(img);
+        if (m.missing_url) {
+          const note = document.createElement('div');
+          note.style.cssText = 'color:#fbbf24;font-size:12px;';
+          note.textContent = t.missingNote;
+          slide.appendChild(note);
+        }
+      }
+      return slide;
+    }
+
     function renderModalSlides(post) {
       const t = getT();
       const body = $('#modalBody');
       body.innerHTML = '';
-      if (post.caption) {
-        const capEl = document.createElement('div');
-        capEl.className = 'modal-caption';
-        capEl.textContent = post.caption;
-        body.appendChild(capEl);
-      }
       const media = post.media || [];
 
-      media.forEach((m, idx) => {
-        const selected = isMediaSelected(post, m);
-        const slide = document.createElement('div');
-        slide.className = `modal-slide ${selected ? '' : 'unselected'}`;
+      if (post.title) {
+        const h = document.createElement('h2');
+        h.className = 'modal-article-title';
+        h.textContent = post.title;
+        body.appendChild(h);
+      }
 
-        const bar = document.createElement('div');
-        bar.className = 'modal-slide-bar';
-
+      if (media.length === 0) {
+        const textBar = document.createElement('div');
+        textBar.className = 'modal-slide-bar';
         const lbl = document.createElement('label');
         lbl.style.cssText = 'display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:#e2e8f0;font-weight:600;';
         const cb = document.createElement('input');
         cb.type = 'checkbox';
-        cb.checked = selected;
+        cb.checked = post.selected !== false;
         cb.style.cssText = 'width:16px;height:16px;accent-color:#3b82f6;cursor:pointer;';
         cb.onchange = () => {
-          m.selected = cb.checked;
-          syncPostSelectedFlag(post);
-          slide.className = `modal-slide ${cb.checked ? '' : 'unselected'}`;
+          post.selected = cb.checked;
           renderGrid();
         };
-        const typeText = m.type === 'video' ? (m.missing_url ? t.ytdlpBadge : t.videoBadge) : t.imageBadge;
-        const span = document.createElement('span');
-        span.textContent = t.slideLabel(idx + 1, media.length, typeText);
-        lbl.append(cb, span);
-        bar.appendChild(lbl);
-        slide.appendChild(bar);
+        const sp = document.createElement('span');
+        sp.textContent = t.modalTextPostCheck;
+        lbl.append(cb, sp);
+        textBar.appendChild(lbl);
+        body.appendChild(textBar);
+      }
 
-        if (m.type === 'video' && !m.missing_url) {
-          const v = document.createElement('video');
-          v.src = m.url;
-          v.controls = true;
-          v.preload = 'metadata';
-          if (m.thumbnail_url) v.poster = m.thumbnail_url;
-          slide.appendChild(v);
-        } else {
-          const img = document.createElement('img');
-          img.referrerPolicy = 'no-referrer';
-          img.src = m.url || m.thumbnail_url || '';
-          slide.appendChild(img);
-          if (m.missing_url) {
-            const note = document.createElement('div');
-            note.style.cssText = 'color:#fbbf24;font-size:12px;';
-            note.textContent = t.missingNote;
-            slide.appendChild(note);
+      const renderedMediaIdx = new Set();
+      if (Array.isArray(post.blocks) && post.blocks.length > 0) {
+        for (const blk of post.blocks) {
+          if (blk.type === 'media' && typeof blk.media_index === 'number' && media[blk.media_index]) {
+            renderedMediaIdx.add(blk.media_index);
+            body.appendChild(buildModalMediaSlide(post, media[blk.media_index], blk.media_index, media.length));
+            continue;
           }
+          const wrap = document.createElement('div');
+          wrap.className = 'modal-article-block';
+          if (blk.type === 'heading') {
+            const tag = blk.level === 1 || blk.level === 2 ? 'h2' : 'h3';
+            const el = document.createElement(tag);
+            el.textContent = blk.text || '';
+            wrap.appendChild(el);
+          } else if (blk.type === 'quote') {
+            const el = document.createElement('blockquote');
+            el.textContent = blk.text || '';
+            wrap.appendChild(el);
+          } else if (blk.type === 'code') {
+            const el = document.createElement('pre');
+            el.textContent = blk.text || '';
+            wrap.appendChild(el);
+          } else if (blk.type === 'list_item') {
+            wrap.textContent = `• ${blk.text || ''}`;
+          } else {
+            wrap.textContent = blk.text || '';
+          }
+          body.appendChild(wrap);
         }
-        body.appendChild(slide);
+      } else {
+        const text = getPostText(post);
+        if (text) {
+          const capEl = document.createElement('div');
+          capEl.className = 'modal-caption';
+          capEl.textContent = text;
+          body.appendChild(capEl);
+        }
+      }
+
+      if (post.quoted_post && (post.quoted_post.text || post.quoted_post.author)) {
+        const qBox = document.createElement('div');
+        qBox.className = 'modal-quote-card';
+        const qHead = document.createElement('div');
+        qHead.className = 'modal-quote-head';
+        qHead.textContent = t.modalQuoteLabel(post.quoted_post.author || 'unknown');
+        const qText = document.createElement('div');
+        qText.style.whiteSpace = 'pre-wrap';
+        qText.textContent = post.quoted_post.text || '';
+        qBox.append(qHead, qText);
+        body.appendChild(qBox);
+      }
+
+      media.forEach((m, idx) => {
+        if (renderedMediaIdx.has(idx)) return;
+        body.appendChild(buildModalMediaSlide(post, m, idx, media.length));
       });
     }
 
     function openModal(post) {
       state.activeModalPost = post;
       const t = getT();
-      const kind = (post.sources || []).includes('reel') ? 'reel' : 'p';
-      $('#modalTitle').textContent = t.modalTitle(post.shortcode, fmtDate(post.taken_at), (post.media || []).length);
-      $('#modalLink').href = `https://www.instagram.com/${kind}/${post.shortcode}/`;
+      $('#modalTitle').textContent = t.modalTitle(getPostId(post), fmtDate(post.taken_at), (post.media || []).length);
+      $('#modalLink').href = getPostUrl(post, state.platform);
       renderModalSlides(post);
       $('#modal').classList.add('open');
     }
@@ -1567,20 +2375,22 @@
       const { selPosts } = countSelection();
       const out = {
         ...state.manifest,
+        platform: state.platform,
         exported_at: new Date().toISOString(),
         selected_count: selPosts,
       };
       const blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `${state.manifest.username}_selected_manifest.json`;
+      const prefix = state.platform === 'instagram' ? '' : `${state.platform}_`;
+      a.download = `${prefix}${state.manifest.username || 'archive'}_selected_manifest.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     }
 
-    // ---- Hub API integration (Persistent Background Jobs + Recent Manifests) ----
+    // ---- Hub API integration ----
     async function refreshRecentManifests() {
       if (!state.hubMode) return;
       try {
@@ -1685,7 +2495,6 @@
       $('#jobToggleLogBtn').textContent = state.showJobLog ? t.jobHideLog : t.jobShowLog;
       jobsLogBox.classList.toggle('visible', !!active && state.showJobLog);
 
-      // Summary row
       const sumRow = $('#jobSummaryRow');
       if (active) {
         const pills = [];
@@ -1708,7 +2517,6 @@
         sumRow.classList.remove('visible');
       }
 
-      // Actionable diagnostics box
       const diagBox = $('#jobDiagBox');
       const tips = buildJobDiagnostics(active);
       if (tips.length > 0) {
@@ -1749,7 +2557,6 @@
           if (running) {
             selectJob(running.job_id, true);
           } else {
-            // Show recent completed job chip without forcing log box open unless clicked
             state.activeJobId = state.jobs[0].job_id;
             state.showJobLog = false;
           }
@@ -1775,9 +2582,15 @@
         state.hubMode = true;
         state.env = data.env;
         state.hubVersion = String(data.hub_version || '');
+        if (data.supported_platforms && typeof data.supported_platforms === 'object') {
+          state.supportedPlatforms = { ...state.supportedPlatforms, ...data.supported_platforms };
+        }
+        if (Array.isArray(data.userscripts)) {
+          state.userscripts = data.userscripts;
+        }
         $('#refreshHubBtn').style.display = 'inline-block';
         const staleBanner = $('#staleServerBanner');
-        if (state.hubVersion !== '2.7') {
+        if (state.hubVersion !== EXPECTED_HUB_VERSION) {
           staleBanner.textContent = getT().staleServerMsg(state.hubVersion);
           staleBanner.classList.add('visible');
         } else {
@@ -1785,7 +2598,6 @@
         }
         applyStaticLang();
 
-        // Always reconnect to any running/recent background downloads first!
         await syncJobsFromServer(true);
 
         const qsId = new URLSearchParams(location.search).get('id');
@@ -1799,20 +2611,43 @@
       } catch (_) {}
     }
 
-    async function startDownload() {
-      if (!state.hubMode || !state.manifest || state.startingDownload) return;
-      const t = getT();
-      const options = {
+    function collectDownloadOptions() {
+      const base = {
+        dry_run: $('#optDryRun').checked,
+        force: $('#optForce').checked,
+        lang: state.lang,
+      };
+      if (state.platform === 'x') {
+        return {
+          ...base,
+          export_mode: $('#optXExportMode').value,
+          image_size: $('#optXImageSize').value,
+          video_quality: $('#optXVideoQuality').value,
+          split_folders: $('#optXSplit').checked,
+          cookies_from_browser: $('#optCookies').value,
+        };
+      }
+      if (state.platform === 'pinterest') {
+        return {
+          ...base,
+          split_folders: $('#optPinSplit').checked,
+        };
+      }
+      return {
+        ...base,
         only: $('#optOnly').value,
         prefer_ytdlp_video: $('#optPreferYtdlp').checked,
         split_folders: $('#optSplit').checked,
         save_captions: $('#optSaveCaptions').checked,
-        dry_run: $('#optDryRun').checked,
-        force: $('#optForce').checked,
         reel_batch: parseInt($('#optReelBatch').value, 10) || 0,
         cookies_from_browser: $('#optCookies').value,
-        lang: state.lang,
       };
+    }
+
+    async function startDownload() {
+      if (!state.hubMode || !state.manifest || state.startingDownload || !isCurrentPlatformDownloadReady()) return;
+      const t = getT();
+      const options = collectDownloadOptions();
 
       state.startingDownload = true;
       $('#jobStatus').textContent = t.jobRunning;
@@ -1824,17 +2659,20 @@
         const resp = await fetch('/api/download', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ manifest: state.manifest, options }),
+          body: JSON.stringify({
+            manifest: { ...state.manifest, platform: state.platform },
+            options,
+          }),
         });
         const data = await resp.json();
         if (!data.ok) throw new Error(data.error || 'Failed to start job');
-        const jobLabel = data.label || `@${data.username || state.manifest.username || 'instagram'}`;
+        const jobLabel = data.label || `@${data.username || state.manifest.username || 'archive'}`;
         $('#jobStatus').textContent = t.jobStartedBg(jobLabel);
         $('#jobStatus').style.color = '#93c5fd';
-        // Immediately insert job locally so log box is ALWAYS visible even if /api/jobs lags or old server runs
         if (!state.jobs.some((j) => j.job_id === data.job_id)) {
           state.jobs.unshift({
             job_id: data.job_id,
+            platform: data.platform || state.platform,
             username: data.username || state.manifest.username || '',
             label: jobLabel,
             status: 'running',
@@ -1877,6 +2715,7 @@
             (data.summary && !meta.summary) ||
             (typeof data.can_retry === 'boolean' && meta.can_retry !== data.can_retry);
           if (data.status) meta.status = data.status;
+          if (data.platform) meta.platform = data.platform;
           meta.exit_code = data.exit_code;
           if (data.summary) meta.summary = data.summary;
           if (typeof data.can_retry === 'boolean') meta.can_retry = data.can_retry;
@@ -1919,7 +2758,6 @@
 
     async function retryActiveJob() {
       if (!state.activeJobId) return;
-      const t = getT();
       try {
         const resp = await fetch(`/api/job/${encodeURIComponent(state.activeJobId)}/retry`, {
           method: 'POST',
@@ -1937,6 +2775,7 @@
         if (!data.ok) throw new Error(data.error || 'Retry failed');
         state.jobs.unshift({
           job_id: data.job_id,
+          platform: data.platform || 'instagram',
           username: data.username || '',
           label: data.label || 'Retry',
           status: 'running',
@@ -1953,12 +2792,12 @@
       }
     }
 
-    async function openFolderFor(username) {
+    async function openFolderFor(username, platform) {
       if (!state.hubMode || !username) return;
       await fetch('/api/open-folder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username }),
+        body: JSON.stringify({ username, platform: normalizePlatform(platform) }),
       }).catch(() => {});
     }
 
@@ -1975,10 +2814,13 @@
     $('#refreshHubBtn').onclick = () => fetchHubManifest(null, false);
     $('#exportBtn').onclick = exportSelected;
     $('#startDlBtn').onclick = startDownload;
-    $('#openFolderBtn').onclick = () => openFolderFor(state.manifest?.username);
+    $('#openFolderBtn').onclick = () => openFolderFor(state.manifest?.username, state.platform);
     $('#jobRetryBtn').onclick = retryActiveJob;
     $('#jobStopBtn').onclick = stopActiveJob;
-    $('#jobOpenFolderBtn').onclick = () => openFolderFor(getActiveJobMeta()?.username);
+    $('#jobOpenFolderBtn').onclick = () => {
+      const act = getActiveJobMeta();
+      openFolderFor(act?.username, act?.platform);
+    };
     $('#jobToggleLogBtn').onclick = () => {
       state.showJobLog = !state.showJobLog;
       renderJobsBar();
@@ -1991,7 +2833,15 @@
         fetchHubManifest(id, false);
       }
     };
+    $('#scriptInstallSelect').onchange = (e) => {
+      const url = e.target.value;
+      if (url) {
+        window.open(url, '_blank');
+        e.target.value = '';
+      }
+    };
     $('#optDryRun').onchange = updateStartButtonLabel;
+    $('#optXExportMode').onchange = () => { updateStats(); };
 
     $('#advToggleBtn').onclick = () => {
       state.showAdv = !state.showAdv;
@@ -2022,22 +2872,20 @@
     $('#typeFilter').onchange = (e) => { state.typeFilter = e.target.value; renderGrid(); };
     $('#collectionFilter').onchange = (e) => { state.collectionFilter = e.target.value; renderGrid(); };
     $('#searchInput').oninput = (e) => { state.search = e.target.value; renderGrid(); };
-
-    document.querySelectorAll('button.tab').forEach((btn) => {
-      btn.onclick = () => {
-        document.querySelectorAll('button.tab').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        state.tab = btn.dataset.tab;
-        renderGrid();
-      };
-    });
+    $('#fltHideReposts').onchange = (e) => { state.hideReposts = e.target.checked; renderGrid(); };
+    $('#fltHideReplies').onchange = (e) => { state.hideReplies = e.target.checked; renderGrid(); };
+    $('#fltOnlyQuotes').onchange = (e) => { state.onlyQuotes = e.target.checked; renderGrid(); };
 
     $('#selectVisibleBtn').onclick = () => { getVisiblePosts().forEach((p) => setWholePostSelected(p, true)); renderGrid(); };
     $('#clearVisibleBtn').onclick = () => { getVisiblePosts().forEach((p) => setWholePostSelected(p, false)); renderGrid(); };
     $('#invertVisibleBtn').onclick = () => {
       getVisiblePosts().forEach((p) => {
-        for (const m of p.media || []) m.selected = !isMediaSelected(p, m);
-        syncPostSelectedFlag(p);
+        if ((p.media || []).length === 0) {
+          p.selected = p.selected === false;
+        } else {
+          for (const m of p.media || []) m.selected = !isMediaSelected(p, m);
+          syncPostSelectedFlag(p);
+        }
       });
       renderGrid();
     };
