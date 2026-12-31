@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Instagram Profile Manifest Archiver
 // @namespace    local.ig.archiver
-// @version      2.10.0
-// @description  IndexedDB persistence + 429 backoff/circuit-breaker + zero-request pk timestamp estimation + Embed MP4 extraction + Local Control Hub bridge + bilingual EN/ZH UI (schema v2)
+// @version      2.11.1
+// @description  Two-card UI (Profile / Personal Saves) + direct Saved Collection API + IndexedDB + 429 protection + Local Control Hub bridge + bilingual EN/ZH (schema v2)
 // @match        https://www.instagram.com/*
 // @downloadURL  https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js
 // @updateURL    https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js
@@ -34,7 +34,7 @@
     zh: {
       toggleLangTitle: '切换为英文 (Switch to English)',
       collapseTitle: '折叠/展开',
-      ready: '就绪：先点「1. 抓取内容」，再点「2. 发送到总控台」',
+      ready: '就绪：先点「1. 抓取主页」，再点「2. 发送到总控台」',
       restored: (n) => `已从本地恢复 ${n} 条历史记录`,
       restoredWithTs: (n, b) => `已恢复 ${n} 条（顺手推算补齐 ${b} 个时间戳）`,
       imported: (n) => `已导入并合并 ${n} 条记录`,
@@ -94,13 +94,35 @@
       statStories: '快拍',
       moreClosed: '▸ 更多选项 / 离线导入导出 / 调试信息',
       moreOpen: '▾ 收起更多选项',
-      hintScroll: '提示：请先在页面轻滑一下（或切到 Reels / 收藏页）以自动准备抓取',
-      nothingToSend: '当前勾选分类下没有可发送/导出的内容，请先勾选并抓取',
+      hintScroll: '提示：在主页轻滑一下（或切到 Reels 标签）后点「1. 抓取主页」',
+      nothingToSend: '当前卡片没有可发送/导出的内容，请先抓取',
+      tabCardProfile: '主页内容',
+      tabCardSaved: '个人收藏',
+      slideToSavedTitle: '切换到「个人收藏」卡片',
+      slideToProfileTitle: '切换到「主页内容」卡片',
+      btnFetchProfile: '1. 抓取主页',
+      btnFetchSaved: '1. 抓取收藏',
+      savedReadyCol: (name) => `已识别合集「${name}」，直接点「1. 抓取收藏」即可`,
+      savedReadyAll: '就绪：直接点「1. 抓取收藏」获取全部收藏，或先点进某个合集',
+      savedScopeCurrent: (name) => `当前合集: ${name}`,
+      savedScopeAll: '全部收藏',
+      savedSummaryPill: (posts, media) => `收藏 ${posts} 帖 · ${media} 文件`,
+      savedColsPill: (n) => `${n} 个合集`,
+      savedCleared: '已清空已抓取的收藏记录（主页记录不受影响）',
+      profileCleared: '已清空主页记录并重置进度（收藏记录不受影响）',
+      savedDone: (name, n) => `收藏「${name}」抓取完成（共 ${n} 帖）`,
+      savedEmpty: '未获取到收藏帖子（请确认已登录本人账号）',
+      savedNoCol: '当前页面不是具体合集，将抓取「全部收藏」',
+      gapTitle: (got, exp, diff) => `ℹ 接口已翻到底：已抓 ${got} / 主页标示 ${exp}（差 ${diff} 帖，点此看原因）`,
+      gapTitleOpen: (got, exp, diff) => `▾ 为何已抓 ${got} 帖少于主页标示的 ${exp} 帖（差 ${diff}）？`,
+      gapReasonReels: '• 尚未抓取 Reels：部分创作者会把 Reel 移出主页网格（仅在 Reels 页显示），但主页总数仍会计入。建议勾选「视频」并切到 Reels 标签页补抓。',
+      gapReasonIg: '• Instagram 官方计数差异：主页数字常包含试播 Reel、地区/年龄/版权受限内容，或已删除/归档但未及时扣减的缓存计数。',
+      gapReasonFooter: '• 接口确认：Instagram 服务器已返回 has_next_page=false（无更多分页），当前已是全部可访问内容。',
     },
     en: {
       toggleLangTitle: 'Switch to Chinese (切换中文)',
       collapseTitle: 'Collapse / Expand',
-      ready: 'Ready: click "1. Fetch Posts", then "2. Send to Hub"',
+      ready: 'Ready: click "1. Fetch Profile", then "2. Send to Hub"',
       restored: (n) => `Restored ${n} cached items from IndexedDB`,
       restoredWithTs: (n, b) => `Restored ${n} items (estimated ${b} timestamps)`,
       imported: (n) => `Imported & merged ${n} items`,
@@ -160,8 +182,30 @@
       statStories: 'Stories',
       moreClosed: '▸ More options / Offline JSON / Debug info',
       moreOpen: '▾ Hide more options',
-      hintScroll: 'Tip: scroll slightly (or open Reels / Saved tab) so the script can capture feed data',
-      nothingToSend: 'No items in the checked categories — check a category and fetch first',
+      hintScroll: 'Tip: scroll slightly on profile (or open Reels tab), then click "1. Fetch Profile"',
+      nothingToSend: 'No items in this card yet — fetch content first',
+      tabCardProfile: 'Profile',
+      tabCardSaved: 'Saves',
+      slideToSavedTitle: 'Switch to Personal Saves card',
+      slideToProfileTitle: 'Switch to Profile card',
+      btnFetchProfile: '1. Fetch Profile',
+      btnFetchSaved: '1. Fetch Saves',
+      savedReadyCol: (name) => `Collection "${name}" detected — click "1. Fetch Saves"`,
+      savedReadyAll: 'Ready: click "1. Fetch Saves" for All Saved, or open a collection first',
+      savedScopeCurrent: (name) => `This collection: ${name}`,
+      savedScopeAll: 'All Saved',
+      savedSummaryPill: (posts, media) => `${posts} saved · ${media} files`,
+      savedColsPill: (n) => `${n} collections`,
+      savedCleared: 'Cleared captured Saves (Profile items untouched)',
+      profileCleared: 'Cleared Profile items & cursors (Saves untouched)',
+      savedDone: (name, n) => `Saved "${name}" done (${n} posts total)`,
+      savedEmpty: 'No saved posts returned (make sure you are logged in)',
+      savedNoCol: 'Not inside a specific collection — fetching All Saved',
+      gapTitle: (got, exp, diff) => `ℹ Reached end of feed: ${got} / ${exp} shown (${diff} gap — why?)`,
+      gapTitleOpen: (got, exp, diff) => `▾ Why ${got} fetched vs. ${exp} on profile (${diff} gap)?`,
+      gapReasonReels: '• Reels not fetched yet: creators often remove Reels from the main grid (Reels-only), while Instagram still counts them in the header total. Check "Reels", open the Reels tab, and fetch again.',
+      gapReasonIg: '• Instagram counter drift & hidden items: header totals often include Trial Reels, region/age/copyright-restricted posts, or stale cache counts after deletions/archives.',
+      gapReasonFooter: '• Verified end of feed: Instagram returned has_next_page=false — all accessible posts have been captured.',
     },
   };
 
@@ -189,6 +233,7 @@
     saved: new Map(),
     stories: new Map(),
     collectionNames: new Map(),
+    savedTemplates: new Map(),
     gqlTemplates: {
       posts: null,
       reels: null,
@@ -196,26 +241,37 @@
       saved: null,
     },
     gqlSeenCount: 0,
+    activeCard: 'profile',
+    savedScope: 'current',
     running: false,
     stopFlag: false,
     collapsed: false,
     showMore: false,
+    gapNoticeOpen: false,
+    filteredCount: 0,
     statusText: '',
     statusTone: 'info',
+    savedStatusText: '',
+    savedStatusTone: 'info',
     opts: {
       posts: true,
       reels: true,
       tagged: false,
-      saved: false,
       hydrate: false,
       embedBatch: 0,
     },
   };
   state.statusText = getT().ready;
 
-  function setStatus(msg, tone = 'info') {
-    state.statusText = msg;
-    state.statusTone = tone;
+  function setStatus(msg, tone = 'info', targetCard = null) {
+    const card = targetCard || state.activeCard;
+    if (card === 'saved') {
+      state.savedStatusText = msg;
+      state.savedStatusTone = tone;
+    } else {
+      state.statusText = msg;
+      state.statusTone = tone;
+    }
   }
 
   function sleep(ms) {
@@ -461,23 +517,51 @@
     const seg = location.pathname.split('/').filter(Boolean)[0] || '';
     const reserved = new Set([
       'p', 'reel', 'reels', 'stories', 'explore', 'direct',
-      'accounts', 'about', 'developer', 'legal', 'api', 'graphql',
+      'accounts', 'about', 'developer', 'legal', 'api', 'graphql', 'saved',
     ]);
     if (!seg || reserved.has(seg.toLowerCase())) return null;
     return seg;
   }
 
+  function readDomCollectionHeading() {
+    try {
+      const candidates = document.querySelectorAll('main h1, main h2, main span[dir="auto"]');
+      for (const el of candidates) {
+        const txt = (el.textContent || '').trim();
+        if (!txt || txt.length > 60) continue;
+        if (/^(saved|all posts|back|已收藏|所有帖子|返回)$/i.test(txt)) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.top > 0 && rect.top < 260 && rect.height >= 18) return txt;
+      }
+    } catch (_) {}
+    return '';
+  }
+
   function getSavedRouteInfo() {
     const segs = location.pathname.split('/').filter(Boolean);
-    if (segs.length >= 2 && segs[1].toLowerCase() === 'saved') {
-      const slug = segs[2] || '';
-      const colId = segs[3] && /^\d+$/.test(segs[3]) ? segs[3] : null;
+    let savedIdx = -1;
+    if (segs.length >= 2 && segs[1].toLowerCase() === 'saved') savedIdx = 1;
+    else if (segs.length >= 1 && segs[0].toLowerCase() === 'saved') savedIdx = 0;
+
+    if (savedIdx >= 0) {
+      const slug = segs[savedIdx + 1] || '';
+      const rawId = segs[savedIdx + 2] || '';
+      const colId = /^\d+$/.test(rawId) ? rawId : (/^\d+$/.test(slug) ? slug : null);
       let fallbackName = 'all_saved';
-      if (slug && slug !== 'all-posts') {
-        try {
-          fallbackName = decodeURIComponent(slug).replace(/-/g, ' ').trim() || 'all_saved';
-        } catch (_) {
-          fallbackName = slug.replace(/-/g, ' ').trim() || 'all_saved';
+      if (colId && state.collectionNames.has(colId)) {
+        fallbackName = state.collectionNames.get(colId);
+      } else if (colId) {
+        const domTitle = readDomCollectionHeading();
+        if (domTitle) {
+          fallbackName = domTitle;
+        } else if (slug && slug !== 'all-posts' && !/^\d+$/.test(slug)) {
+          try {
+            fallbackName = decodeURIComponent(slug).replace(/-/g, ' ').trim() || `collection_${colId}`;
+          } catch (_) {
+            fallbackName = slug.replace(/-/g, ' ').trim() || `collection_${colId}`;
+          }
+        } else {
+          fallbackName = `collection_${colId}`;
         }
       }
       return { isSaved: true, slug, colId, fallbackName };
@@ -485,11 +569,20 @@
     return { isSaved: false, slug: '', colId: null, fallbackName: '' };
   }
 
+  let lastRouteWasSaved = null;
   function syncSavedRouteAutoEnable() {
     const info = getSavedRouteInfo();
-    if (info.isSaved && !state.opts.saved) {
-      state.opts.saved = true;
-      if (optSavedCb) optSavedCb.checked = true;
+    if (info.isSaved) {
+      if (lastRouteWasSaved !== true) {
+        state.activeCard = 'saved';
+      }
+      state.savedScope = info.colId ? 'current' : 'all';
+      lastRouteWasSaved = true;
+    } else {
+      if (lastRouteWasSaved === true) {
+        state.activeCard = 'profile';
+      }
+      lastRouteWasSaved = false;
     }
   }
 
@@ -501,8 +594,11 @@
       state.expectedPostCount = null;
       state.idbLoadedFor = null;
       for (const b of BUCKETS) state[b].clear();
+      state.savedTemplates.clear();
       state.gqlTemplates = { posts: null, reels: null, tagged: null, saved: null };
       state.gqlSeenCount = 0;
+      state.filteredCount = 0;
+      state.gapNoticeOpen = false;
       state.stopFlag = true;
       state.running = false;
       setStatus(getT().ready);
@@ -623,13 +719,15 @@
     if (targetUserId && ownerPk && ownerPk === String(targetUserId)) return true;
     if (targetUserLower && ownerName && ownerName === targetUserLower) return true;
 
-    if (Array.isArray(raw?.coauthor_producers)) {
-      for (const c of raw.coauthor_producers) {
-        const cName = (c?.username || '').toLowerCase();
-        const cPk = String(c?.pk || c?.id || '');
-        if ((targetUserLower && cName === targetUserLower) || (targetUserId && cPk === String(targetUserId))) {
-          return true;
-        }
+    const coauthors = [
+      ...(Array.isArray(raw?.coauthor_producers) ? raw.coauthor_producers : []),
+      ...(Array.isArray(raw?.invited_coauthor_producers) ? raw.invited_coauthor_producers : []),
+    ];
+    for (const c of coauthors) {
+      const cName = (c?.username || '').toLowerCase();
+      const cPk = String(c?.pk || c?.id || '');
+      if ((targetUserLower && cName === targetUserLower) || (targetUserId && cPk === String(targetUserId))) {
+        return true;
       }
     }
     return false;
@@ -667,7 +765,13 @@
     if (typeof code !== 'string' || code.length < 5) return null;
 
     const targetLower = (state.username || '').toLowerCase();
-    if (bucketName !== 'tagged' && bucketName !== 'saved' && !isOwnedOrCollab(raw, state.userId, targetLower)) {
+    if (
+      !extraMeta.trustedTarget &&
+      bucketName !== 'tagged' &&
+      bucketName !== 'saved' &&
+      !isOwnedOrCollab(raw, state.userId, targetLower)
+    ) {
+      state.filteredCount++;
       return null;
     }
 
@@ -852,6 +956,22 @@
     return null;
   }
 
+  function parsePostCountFromHeader(doc) {
+    try {
+      const header = doc.querySelector('main header') || doc.querySelector('header');
+      if (!header) return null;
+      const txt = (header.innerText || header.textContent || '').replace(/\u00a0/g, ' ');
+      const m =
+        txt.match(/([\d,]+)\s*(?:posts?|帖子|篇帖子)/i) ||
+        txt.match(/(?:帖子|篇帖子)\s*([\d,]+)/i);
+      if (m) {
+        const n = parseInt(m[1].replace(/,/g, ''), 10);
+        if (Number.isFinite(n) && n >= 0) return n;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   function scanKnownSsrConnections(root, seen = new WeakSet()) {
     if (!root || typeof root !== 'object' || seen.has(root)) return;
     seen.add(root);
@@ -897,7 +1017,9 @@
       if (
         !lower.includes(targetLower) &&
         !txt.includes('user_timeline_graphql_connection') &&
-        !txt.includes('clips__user__connection')
+        !txt.includes('clips__user__connection') &&
+        !txt.includes('saved') &&
+        !txt.includes('collection')
       ) continue;
       try {
         const json = JSON.parse(txt);
@@ -911,15 +1033,21 @@
         if (
           txt.includes('user_timeline_graphql_connection') ||
           txt.includes('clips__user__connection') ||
-          txt.includes('usertags__user')
+          txt.includes('usertags__user') ||
+          txt.includes('saved') ||
+          txt.includes('collection')
         ) {
           scanKnownSsrConnections(json);
         }
       } catch (_) {}
     }
     if (state.expectedPostCount === null) {
-      const mc = parsePostCountFromMeta(doc);
-      if (mc !== null) state.expectedPostCount = mc;
+      const hc = parsePostCountFromHeader(doc);
+      if (hc !== null) state.expectedPostCount = hc;
+      else {
+        const mc = parsePostCountFromMeta(doc);
+        if (mc !== null) state.expectedPostCount = mc;
+      }
     }
   }
 
@@ -989,7 +1117,9 @@
       }
       if (
         keyLower.includes('saved') ||
-        (keyLower.includes('collection') && (keyLower.includes('feed') || keyLower.includes('posts') || keyLower.includes('media')))
+        keyLower.includes('collection') ||
+        fn.includes('saved') ||
+        fn.includes('collection')
       ) {
         return 'saved';
       }
@@ -1106,8 +1236,8 @@
   function isSavedRestUrl(url) {
     if (typeof url !== 'string') return false;
     return (
-      url.includes('/api/v1/feed/saved/posts') ||
-      /\/api\/v1\/feed\/collection\/[^/?]+\/posts/.test(url) ||
+      url.includes('/api/v1/feed/saved') ||
+      url.includes('/api/v1/feed/collection/') ||
       url.includes('/api/v1/collections/list')
     );
   }
@@ -1135,12 +1265,14 @@
     resetIfUserChanged();
     syncSavedRouteAutoEnable();
 
-    const mCol = reqUrl.match(/\/api\/v1\/feed\/collection\/([^/?]+)\/posts/);
+    const mCol = reqUrl.match(/\/api\/v1\/feed\/collection\/([^/?]+)/);
     const colId = mCol ? decodeURIComponent(mCol[1]) : null;
     const routeInfo = getSavedRouteInfo();
+    if (colId && typeof data.collection_name === 'string' && data.collection_name.trim()) {
+      state.collectionNames.set(colId, data.collection_name.trim());
+    }
     const collectionName = colId
       ? (state.collectionNames.get(colId) ||
-          (typeof data.collection_name === 'string' ? data.collection_name.trim() : '') ||
           (routeInfo.colId === colId ? routeInfo.fallbackName : '') ||
           `collection_${colId}`)
       : 'all_saved';
@@ -1156,9 +1288,9 @@
     }
 
     const fullUrl = reqUrl.startsWith('http') ? reqUrl : new URL(reqUrl, location.origin).href;
-    const prevTpl = state.gqlTemplates.saved;
-    const sameCollection = prevTpl && prevTpl.kind === 'rest' && prevTpl.collectionId === colId;
-    state.gqlTemplates.saved = {
+    const tplKey = colId || '__all__';
+    const prevTpl = state.savedTemplates.get(tplKey);
+    const tplObj = {
       kind: 'rest',
       url: fullUrl,
       headers: headersObj,
@@ -1166,9 +1298,11 @@
       hasNextPage: !!(data.more_available && data.next_max_id),
       collectionId: colId,
       collectionName,
-      restartFromStart: sameCollection ? !!prevTpl.restartFromStart : false,
+      restartFromStart: prevTpl ? !!prevTpl.restartFromStart : false,
       fullSweepDone: false,
     };
+    state.savedTemplates.set(tplKey, tplObj);
+    state.gqlTemplates.saved = tplObj;
     console.log(
       `[IG Archiver] Captured saved REST template | col=${collectionName} id=${colId || 'all'} added=${added} hasNext=${!!(data.more_available && data.next_max_id)}`
     );
@@ -1194,6 +1328,16 @@
     for (const chunk of chunks) {
       if (!chunk?.data) continue;
 
+      resetIfUserChanged();
+      const targetUser = state.username;
+      if (targetUser && (!state.userId || state.expectedPostCount === null)) {
+        const prof = findProfileInJson(chunk.data, targetUser.toLowerCase());
+        if (prof) {
+          if (!state.userId && prof.id) state.userId = prof.id;
+          if (state.expectedPostCount === null && prof.count !== null) state.expectedPostCount = prof.count;
+        }
+      }
+
       if (respText.includes('reels_media')) {
         const stAdded = captureStoriesFromData(chunk.data);
         if (stAdded > 0) {
@@ -1205,14 +1349,14 @@
       const found = findFeedConnection(chunk.data, friendlyName);
       if (!found) continue;
 
-      resetIfUserChanged();
-      const targetUser = state.username;
-
+      let varsVerified = false;
+      let hadCursor = false;
       if (params?.get('variables')) {
         try {
           const vars = JSON.parse(params.get('variables'));
-          if (vars.username && targetUser && vars.username.toLowerCase() !== targetUser.toLowerCase()) {
-            continue;
+          if (vars.username && targetUser) {
+            if (vars.username.toLowerCase() !== targetUser.toLowerCase()) continue;
+            varsVerified = true;
           }
           const qid = vars.id || vars.user_id || vars.data?.target_user_id || vars.target_user_id;
           if (qid && /^\d+$/.test(String(qid))) {
@@ -1220,7 +1364,9 @@
               continue;
             }
             if (!state.userId) state.userId = String(qid);
+            varsVerified = true;
           }
+          hadCursor = !!(vars.after || vars.data?.after);
         } catch (_) {}
       }
 
@@ -1237,11 +1383,13 @@
               'all_saved',
           }
         : {};
+      // Verified profile GraphQL timeline/reels queries include valid collab posts whose primary author differs
+      const itemMeta = { ...savedMeta, trustedTarget: varsVerified || bucket === 'saved' || bucket === 'tagged' };
       let added = 0;
       let skipped = 0;
       for (const edge of conn.edges) {
         const raw = edge?.node?.media || edge?.node;
-        const parsed = parsePostItem(raw, bucket, savedMeta);
+        const parsed = parsePostItem(raw, bucket, itemMeta);
         if (parsed) {
           upsertIntoBucket(bucket, parsed);
           added++;
@@ -1253,7 +1401,7 @@
       if (params && docId && params.get('variables')) {
         const fullUrl = reqUrl.startsWith('http') ? reqUrl : new URL(reqUrl, location.origin).href;
         const prevTpl = state.gqlTemplates[bucket];
-        state.gqlTemplates[bucket] = {
+        const tplObj = {
           kind: 'graphql',
           url: fullUrl,
           paramsStr: params.toString(),
@@ -1265,9 +1413,14 @@
           connectionKey: key,
           collectionId: savedMeta.collectionId || null,
           collectionName: savedMeta.collectionName || '',
-          restartFromStart: !!prevTpl?.restartFromStart,
+          sawFirstPage: !hadCursor || !!prevTpl?.sawFirstPage,
+          restartFromStart: !!prevTpl?.restartFromStart || (!prevTpl && hadCursor),
           fullSweepDone: false,
         };
+        state.gqlTemplates[bucket] = tplObj;
+        if (bucket === 'saved') {
+          state.savedTemplates.set(savedMeta.collectionId || '__all__', tplObj);
+        }
         console.log(
           `[IG Archiver] Captured ${bucket} template | name=${friendlyName} doc_id=${docId} key=${key} added=${added} filtered=${skipped} hasNext=${conn.page_info.has_next_page}`
         );
@@ -1422,7 +1575,7 @@
 
   async function replaySavedRestBucket(tpl) {
     const bucketName = 'saved';
-    const shouldRestart = !!tpl.restartFromStart || (!tpl.fullSweepDone && state.saved.size === 0);
+    const shouldRestart = !!tpl.restartFromStart || !tpl.lastCursor || (!tpl.fullSweepDone && state.saved.size === 0);
     if (!shouldRestart && (!tpl.hasNextPage || !tpl.lastCursor)) {
       return { ok: true, skippedDone: true };
     }
@@ -1449,9 +1602,11 @@
         ...tpl.headers,
         'x-ig-app-id': tpl.headers['x-ig-app-id'] || '936619743392459',
         'x-csrftoken': getCookie('csrftoken') || tpl.headers['x-csrftoken'] || '',
+        'x-requested-with': 'XMLHttpRequest',
+        accept: '*/*',
       };
 
-      setStatus(getT().fetchingPage(bucketName, page));
+      setStatus(getT().fetchingPage(tpl.collectionName || bucketName, page), 'info', 'saved');
       updateUI();
 
       const res = await requestWithCircuitBreaker(reqUrl, { method: 'GET', headers }, bucketName, MAX_LIST_RETRIES);
@@ -1462,6 +1617,11 @@
         json = JSON.parse(res.text);
       } catch (_) {
         return { ok: false, reason: getT().noConn(bucketName) };
+      }
+
+      if (tpl.collectionId && typeof json.collection_name === 'string' && json.collection_name.trim()) {
+        tpl.collectionName = json.collection_name.trim();
+        state.collectionNames.set(tpl.collectionId, tpl.collectionName);
       }
 
       const colMeta = { collectionName: tpl.collectionName || 'all_saved', collectionId: tpl.collectionId || null };
@@ -1488,6 +1648,26 @@
       await sleep(jitter(PAGE_DELAY_MIN, PAGE_DELAY_MAX));
     }
     return { ok: true };
+  }
+
+  function buildDirectSavedRestTemplate(colId, colName) {
+    const baseUrl = colId
+      ? `https://www.instagram.com/api/v1/feed/collection/${encodeURIComponent(colId)}/posts/`
+      : 'https://www.instagram.com/api/v1/feed/saved/posts/';
+    return {
+      kind: 'rest',
+      url: baseUrl,
+      headers: {
+        'x-ig-app-id': '936619743392459',
+        'x-requested-with': 'XMLHttpRequest',
+      },
+      lastCursor: null,
+      hasNextPage: true,
+      collectionId: colId || null,
+      collectionName: colName || 'all_saved',
+      restartFromStart: true,
+      fullSweepDone: false,
+    };
   }
 
   async function replayGraphQLBucket(bucketName) {
@@ -1570,8 +1750,8 @@
 
       const replayMeta =
         bucketName === 'saved'
-          ? { collectionName: tpl.collectionName || 'all_saved', collectionId: tpl.collectionId || null }
-          : {};
+          ? { collectionName: tpl.collectionName || 'all_saved', collectionId: tpl.collectionId || null, trustedTarget: true }
+          : { trustedTarget: true };
       for (const edge of connFound.conn.edges) {
         const raw = edge?.node?.media || edge?.node;
         const parsed = parsePostItem(raw, bucketName, replayMeta);
@@ -1741,20 +1921,20 @@
     };
   }
 
-  async function startBatchFetch() {
+  async function startProfileFetch() {
     if (state.running) return;
     resetIfUserChanged();
 
     const remSec = getRemainingCooldownSec();
     if (remSec > 0) {
-      setStatus(getT().cooldownBeforeStart(remSec));
+      setStatus(getT().cooldownBeforeStart(remSec), 'warn', 'profile');
       updateUI();
       return;
     }
 
-    const selected = ['posts', 'reels', 'tagged', 'saved'].filter((k) => state.opts[k]);
+    const selected = ['posts', 'reels', 'tagged'].filter((k) => state.opts[k]);
     if (selected.length === 0 && !state.opts.hydrate) {
-      setStatus(getT().needOne);
+      setStatus(getT().needOne, 'warn', 'profile');
       updateUI();
       return;
     }
@@ -1786,7 +1966,7 @@
     if (!tripped && missing.length > 0) msgs.push(getT().waitingTab(missing.join('/')));
 
     if (!tripped && state.opts.hydrate && !state.stopFlag) {
-      const hr = await hydrateViaEmbed(selected.length > 0 ? selected : ['posts', 'reels', 'tagged', 'saved']);
+      const hr = await hydrateViaEmbed(selected.length > 0 ? selected : ['posts', 'reels', 'tagged']);
       if (hr.total > 0) {
         msgs.push(getT().embedSummary(hr.fixed, hr.total, hr.missed, hr.remaining));
       } else {
@@ -1796,18 +1976,89 @@
     }
 
     state.running = false;
-    setStatus(state.stopFlag ? getT().stopped : (msgs.join(' | ') || getT().nothingToFetch));
+    const tone = tripped ? 'warn' : (missing.length > 0 && ready.length === 0 ? 'warn' : 'success');
+    setStatus(state.stopFlag ? getT().stopped : (msgs.join(' | ') || getT().nothingToFetch), state.stopFlag ? 'warn' : tone, 'profile');
     updateUI();
   }
 
-  function mergeBuckets(onlySelected = false) {
+  async function startSavedFetch() {
+    if (state.running) return;
+    resetIfUserChanged();
+
+    const remSec = getRemainingCooldownSec();
+    if (remSec > 0) {
+      setStatus(getT().cooldownBeforeStart(remSec), 'warn', 'saved');
+      updateUI();
+      return;
+    }
+
+    const routeInfo = getSavedRouteInfo();
+    const useCurrent = state.savedScope === 'current' && !!routeInfo.colId;
+    const targetColId = useCurrent ? routeInfo.colId : null;
+    const targetColName = useCurrent ? (routeInfo.fallbackName || `collection_${routeInfo.colId}`) : 'all_saved';
+    const tplKey = targetColId || '__all__';
+
+    state.running = true;
+    state.stopFlag = false;
+    updateUI();
+
+    let tpl = state.savedTemplates.get(tplKey);
+    if (!tpl) {
+      tpl = buildDirectSavedRestTemplate(targetColId, targetColName);
+      state.savedTemplates.set(tplKey, tpl);
+    }
+    state.gqlTemplates.saved = tpl;
+
+    let res;
+    if (tpl.kind === 'rest') {
+      res = await replaySavedRestBucket(tpl);
+    } else {
+      res = await replayGraphQLBucket('saved');
+    }
+
+    if (!res.ok && !res.tripped && !state.stopFlag && tpl.kind !== 'rest') {
+      const restTpl = buildDirectSavedRestTemplate(targetColId, targetColName);
+      state.savedTemplates.set(tplKey, restTpl);
+      state.gqlTemplates.saved = restTpl;
+      res = await replaySavedRestBucket(restTpl);
+    }
+
+    let extraMsg = '';
+    if (res.ok && !res.tripped && state.opts.hydrate && !state.stopFlag) {
+      const hr = await hydrateViaEmbed(['saved']);
+      if (hr.total > 0) {
+        extraMsg = ' | ' + getT().embedSummary(hr.fixed, hr.total, hr.missed, hr.remaining);
+      }
+    }
+
+    state.running = false;
+    const t = getT();
+    if (state.stopFlag) {
+      setStatus(t.stopped, 'warn', 'saved');
+    } else if (!res.ok) {
+      setStatus(`saved: ${res.reason}`, res.tripped ? 'warn' : 'error', 'saved');
+    } else if (state.saved.size === 0) {
+      setStatus(t.savedEmpty, 'warn', 'saved');
+    } else {
+      const label = tpl.collectionName || targetColName;
+      setStatus(t.savedDone(label, state.saved.size) + extraMsg, 'success', 'saved');
+    }
+    updateUI();
+  }
+
+  function mergeBuckets(mode = 'all') {
     const merged = new Map();
     const mapPairs = [];
-    if (!onlySelected || state.opts.posts) mapPairs.push(['post', state.posts]);
-    if (!onlySelected || state.opts.reels) mapPairs.push(['reel', state.reels]);
-    if (!onlySelected || state.opts.tagged) mapPairs.push(['tagged', state.tagged]);
-    if (!onlySelected || state.opts.saved) mapPairs.push(['saved', state.saved]);
-    mapPairs.push(['story', state.stories]);
+    if (mode === 'saved') {
+      mapPairs.push(['saved', state.saved]);
+    } else if (mode === 'profile') {
+      if (state.opts.posts) mapPairs.push(['post', state.posts]);
+      if (state.opts.reels) mapPairs.push(['reel', state.reels]);
+      if (state.opts.tagged) mapPairs.push(['tagged', state.tagged]);
+      mapPairs.push(['story', state.stories]);
+    } else {
+      mapPairs.push(['post', state.posts], ['reel', state.reels], ['tagged', state.tagged], ['saved', state.saved], ['story', state.stories]);
+    }
 
     for (const [src, bucket] of mapPairs) {
       for (const [code, item] of bucket.entries()) {
@@ -1838,9 +2089,10 @@
     return merged;
   }
 
-  function buildManifestPayload() {
+  function buildManifestPayload(cardMode = null) {
+    const mode = cardMode || state.activeCard;
     const username = state.username || getUsernameFromPath() || 'instagram_user';
-    const merged = mergeBuckets(true);
+    const merged = mergeBuckets(mode === 'saved' ? 'saved' : 'profile');
     const postsArr = Array.from(merged.values()).sort((a, b) => (b.taken_at || 0) - (a.taken_at || 0));
     const missingVideos = postsArr.reduce((s, p) => s + p.media.filter((m) => m.missing_url).length, 0);
     const embedUnavailable = postsArr.reduce((s, p) => s + p.media.filter((m) => m.embed_unavailable).length, 0);
@@ -1851,14 +2103,15 @@
       schema_version: 2,
       username,
       user_id: state.userId,
-      expected_post_count: state.expectedPostCount,
-      included_buckets: ['posts', 'reels', 'tagged', 'saved'].filter((k) => state.opts[k]),
+      expected_post_count: mode === 'saved' ? null : state.expectedPostCount,
+      archive_mode: mode,
+      included_buckets: mode === 'saved' ? ['saved'] : ['posts', 'reels', 'tagged'].filter((k) => state.opts[k]),
       counts: {
-        posts: state.opts.posts ? state.posts.size : 0,
-        reels: state.opts.reels ? state.reels.size : 0,
-        tagged: state.opts.tagged ? state.tagged.size : 0,
-        saved: state.opts.saved ? state.saved.size : 0,
-        stories: state.stories.size,
+        posts: mode === 'profile' && state.opts.posts ? state.posts.size : 0,
+        reels: mode === 'profile' && state.opts.reels ? state.reels.size : 0,
+        tagged: mode === 'profile' && state.opts.tagged ? state.tagged.size : 0,
+        saved: mode === 'saved' ? state.saved.size : 0,
+        stories: mode === 'profile' ? state.stories.size : 0,
         unique_total: postsArr.length,
         missing_video_urls: missingVideos,
         embed_unavailable: embedUnavailable,
@@ -1870,39 +2123,40 @@
       media_count: postsArr.reduce((s, p) => s + p.media.length, 0),
       posts: postsArr,
     };
-    return { username, payload, postsArr, missingVideos, embedUnavailable };
+    return { username, mode, payload, postsArr, missingVideos, embedUnavailable };
   }
 
   function exportManifest() {
-    const { username, payload, postsArr, missingVideos, embedUnavailable } = buildManifestPayload();
+    const { username, mode, payload, postsArr, missingVideos, embedUnavailable } = buildManifestPayload();
     const t = getT();
     if (postsArr.length === 0) {
-      setStatus(t.nothingToSend, 'warn');
+      setStatus(t.nothingToSend, 'warn', mode);
       updateUI();
       return;
     }
-    setStatus(missingVideos > 0 ? t.exportedMissing(missingVideos, embedUnavailable) : t.exported(postsArr.length), 'success');
+    setStatus(missingVideos > 0 ? t.exportedMissing(missingVideos, embedUnavailable) : t.exported(postsArr.length), 'success', mode);
     updateUI();
 
+    const suffix = mode === 'saved' ? '_saved_manifest.json' : '_manifest.json';
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `${username}_manifest.json`;
+    a.download = `${username}${suffix}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
 
-  function sendToHub() {
-    const { payload, postsArr } = buildManifestPayload();
+  function sendToHub(cardMode = null) {
+    const { mode, payload, postsArr } = buildManifestPayload(cardMode);
     const t = getT();
     if (postsArr.length === 0) {
-      setStatus(t.nothingToSend, 'warn');
+      setStatus(t.nothingToSend, 'warn', mode);
       updateUI();
       return;
     }
-    setStatus(t.sendingHub, 'info');
+    setStatus(t.sendingHub, 'info', mode);
     updateUI();
 
     const onSuccess = (respText) => {
@@ -1977,28 +2231,41 @@
     reader.readAsText(file, 'utf-8');
   }
 
-  // ---- UI (v2.9.0 UX Redesign: Top Status Banner + Plain Labels + Collapsible Advanced) ----
+  // ---- UI (v2.11.0 Two-Card Sliding Deck: Card 1 Profile <-> Card 2 Personal Saves) ----
   let uiBox = null;
   let bodyWrap = null;
   let titleEl = null;
   let summaryPillEl = null;
+  let tabProfileBtn = null;
+  let tabSavedBtn = null;
+  let slideArrowBtn = null;
   let statusEl = null;
+  let cardTrack = null;
+
   let countEl = null;
-  let tplEl = null;
   let runBtn = null;
   let hubBtn = null;
+  let optPostsSpan = null;
+  let optReelsSpan = null;
+  let optTaggedSpan = null;
+  let gapNoticeWrap = null;
+  let gapNoticeBtn = null;
+  let gapNoticeBody = null;
+
+  let savedMetaEl = null;
+  let scopeCurBtn = null;
+  let scopeAllBtn = null;
+  let savedRunBtn = null;
+  let savedHubBtn = null;
+
   let moreToggleBtn = null;
   let moreDrawer = null;
   let exportBtn = null;
   let importBtn = null;
   let clearBtn = null;
+  let tplEl = null;
   let langBtn = null;
   let minBtn = null;
-  let optPostsSpan = null;
-  let optReelsSpan = null;
-  let optTaggedSpan = null;
-  let optSavedSpan = null;
-  let optSavedCb = null;
   let embedLabelNode = null;
   let batchLabelNode = null;
   let batchInput = null;
@@ -2024,8 +2291,14 @@
       localStorage.setItem(LANG_KEY, state.lang);
     } catch (_) {}
     if (!state.running && getRemainingCooldownSec() === 0) {
-      setStatus(getT().ready, 'info');
+      setStatus(getT().ready, 'info', 'profile');
+      state.savedStatusText = '';
     }
+    updateUI();
+  }
+
+  function setActiveCard(card) {
+    state.activeCard = card === 'saved' ? 'saved' : 'profile';
     updateUI();
   }
 
@@ -2060,8 +2333,8 @@
       'display:flex',
       'flex-direction:column',
       'gap:8px',
-      'min-width:295px',
-      'max-width:375px',
+      'width:335px',
+      'max-width:calc(100vw - 24px)',
       'backdrop-filter:blur(8px)',
       'border:1px solid rgba(255,255,255,0.14)',
     ].join(';');
@@ -2070,10 +2343,10 @@
     headRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;';
 
     const titleWrap = document.createElement('div');
-    titleWrap.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;flex:1;';
+    titleWrap.style.cssText = 'display:flex;align-items:center;gap:6px;min-width:0;flex:1;';
 
     titleEl = document.createElement('span');
-    titleEl.style.cssText = 'font-weight:700;font-size:13px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px;';
+    titleEl.style.cssText = 'font-weight:700;font-size:13px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px;';
 
     summaryPillEl = document.createElement('span');
     summaryPillEl.style.cssText = 'font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;background:rgba(59,130,246,0.2);border:1px solid rgba(59,130,246,0.45);color:#bfdbfe;white-space:nowrap;';
@@ -2101,9 +2374,43 @@
     bodyWrap = document.createElement('div');
     bodyWrap.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
 
+    // Card Switcher Bar (Segmented Tabs + Slide Arrow)
+    const switcherRow = document.createElement('div');
+    switcherRow.style.cssText = 'display:flex;align-items:center;gap:5px;';
+
+    const segWrap = document.createElement('div');
+    segWrap.style.cssText = 'display:flex;flex:1;background:#11141c;border:1px solid #2b3242;border-radius:8px;padding:2px;gap:2px;';
+
+    tabProfileBtn = document.createElement('button');
+    tabProfileBtn.style.cssText = 'flex:1;border:none;border-radius:6px;padding:4px 8px;font-size:11px;font-weight:600;cursor:pointer;transition:background 0.15s,color 0.15s;';
+    tabProfileBtn.onclick = () => setActiveCard('profile');
+
+    tabSavedBtn = document.createElement('button');
+    tabSavedBtn.style.cssText = 'flex:1;border:none;border-radius:6px;padding:4px 8px;font-size:11px;font-weight:600;cursor:pointer;transition:background 0.15s,color 0.15s;';
+    tabSavedBtn.onclick = () => setActiveCard('saved');
+
+    segWrap.append(tabProfileBtn, tabSavedBtn);
+
+    slideArrowBtn = document.createElement('button');
+    slideArrowBtn.style.cssText = 'width:26px;height:26px;border:1px solid #2b3242;border-radius:8px;background:#1c212d;color:#cbd5e1;cursor:pointer;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;';
+    slideArrowBtn.onclick = () => setActiveCard(state.activeCard === 'profile' ? 'saved' : 'profile');
+
+    switcherRow.append(segWrap, slideArrowBtn);
+
     // Prominent Top Status Banner
     statusEl = document.createElement('div');
     statusEl.style.cssText = 'font-size:12px;font-weight:500;padding:7px 9px;border-radius:8px;border:1px solid rgba(59,130,246,0.45);word-break:break-word;line-height:1.4;';
+
+    // Sliding Viewport
+    const viewport = document.createElement('div');
+    viewport.style.cssText = 'overflow:hidden;width:100%;';
+
+    cardTrack = document.createElement('div');
+    cardTrack.style.cssText = 'display:flex;width:200%;transition:transform 0.24s cubic-bezier(0.22,1,0.36,1);';
+
+    // Card 1: Profile
+    const cardProfile = document.createElement('div');
+    cardProfile.style.cssText = 'width:50%;flex-shrink:0;display:flex;flex-direction:column;gap:8px;padding-right:2px;';
 
     countEl = document.createElement('div');
     countEl.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;font-size:11px;color:#cbd5e1;';
@@ -2113,35 +2420,100 @@
     const cbPosts = makeCheckbox('Posts', 'posts');
     const cbReels = makeCheckbox('Reels', 'reels');
     const cbTagged = makeCheckbox('Tagged', 'tagged');
-    const cbSaved = makeCheckbox('Saved', 'saved');
     optPostsSpan = cbPosts.span;
     optReelsSpan = cbReels.span;
     optTaggedSpan = cbTagged.span;
-    optSavedSpan = cbSaved.span;
-    optSavedCb = cbSaved.cb;
-    optRow.append(cbPosts.lbl, cbReels.lbl, cbTagged.lbl, cbSaved.lbl);
+    optRow.append(cbPosts.lbl, cbReels.lbl, cbTagged.lbl);
 
-    const btnRow1 = document.createElement('div');
-    btnRow1.style.cssText = 'display:flex;gap:7px;';
+    const btnRowProfile = document.createElement('div');
+    btnRowProfile.style.cssText = 'display:flex;gap:7px;';
 
     runBtn = document.createElement('button');
     runBtn.style.cssText = 'flex:1;padding:7px 10px;border:none;border-radius:8px;background:#2563eb;color:#fff;cursor:pointer;font-weight:600;font-size:12px;';
     runBtn.onclick = () => {
       if (state.running) {
         state.stopFlag = true;
-        setStatus(getT().stopping, 'warn');
+        setStatus(getT().stopping, 'warn', 'profile');
         updateUI();
       } else {
-        startBatchFetch();
+        startProfileFetch();
       }
     };
 
     hubBtn = document.createElement('button');
     hubBtn.style.cssText = 'flex:1.15;padding:7px 10px;border:none;border-radius:8px;background:#7c3aed;color:#fff;cursor:pointer;font-weight:600;font-size:12px;';
-    hubBtn.onclick = sendToHub;
+    hubBtn.onclick = () => sendToHub('profile');
 
-    btnRow1.append(runBtn, hubBtn);
+    btnRowProfile.append(runBtn, hubBtn);
 
+    // Transparent Count-Gap Explanation Banner (shown when IG feed ends below header count)
+    gapNoticeWrap = document.createElement('div');
+    gapNoticeWrap.style.cssText = 'display:none;flex-direction:column;gap:4px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.38);border-radius:8px;padding:6px 8px;';
+
+    gapNoticeBtn = document.createElement('button');
+    gapNoticeBtn.style.cssText = 'background:transparent;border:none;color:#fcd34d;font-size:11px;font-weight:600;text-align:left;cursor:pointer;padding:0;line-height:1.35;';
+    gapNoticeBtn.onclick = () => {
+      state.gapNoticeOpen = !state.gapNoticeOpen;
+      updateUI();
+    };
+
+    gapNoticeBody = document.createElement('div');
+    gapNoticeBody.style.cssText = 'display:none;font-size:11px;color:#e2e8f0;line-height:1.45;padding-top:4px;border-top:1px solid rgba(245,158,11,0.22);';
+
+    gapNoticeWrap.append(gapNoticeBtn, gapNoticeBody);
+    cardProfile.append(countEl, optRow, btnRowProfile, gapNoticeWrap);
+
+    // Card 2: Personal Saves
+    const cardSaved = document.createElement('div');
+    cardSaved.style.cssText = 'width:50%;flex-shrink:0;display:flex;flex-direction:column;gap:8px;padding-left:2px;';
+
+    savedMetaEl = document.createElement('div');
+    savedMetaEl.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;font-size:11px;color:#ddd6fe;';
+
+    const scopeRow = document.createElement('div');
+    scopeRow.style.cssText = 'display:flex;gap:6px;align-items:center;';
+
+    scopeCurBtn = document.createElement('button');
+    scopeCurBtn.style.cssText = 'flex:1.3;padding:5px 7px;border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+    scopeCurBtn.onclick = () => {
+      state.savedScope = 'current';
+      updateUI();
+    };
+
+    scopeAllBtn = document.createElement('button');
+    scopeAllBtn.style.cssText = 'flex:0.85;padding:5px 7px;border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;';
+    scopeAllBtn.onclick = () => {
+      state.savedScope = 'all';
+      updateUI();
+    };
+    scopeRow.append(scopeCurBtn, scopeAllBtn);
+
+    const btnRowSaved = document.createElement('div');
+    btnRowSaved.style.cssText = 'display:flex;gap:7px;';
+
+    savedRunBtn = document.createElement('button');
+    savedRunBtn.style.cssText = 'flex:1;padding:7px 10px;border:none;border-radius:8px;background:#2563eb;color:#fff;cursor:pointer;font-weight:600;font-size:12px;';
+    savedRunBtn.onclick = () => {
+      if (state.running) {
+        state.stopFlag = true;
+        setStatus(getT().stopping, 'warn', 'saved');
+        updateUI();
+      } else {
+        startSavedFetch();
+      }
+    };
+
+    savedHubBtn = document.createElement('button');
+    savedHubBtn.style.cssText = 'flex:1.15;padding:7px 10px;border:none;border-radius:8px;background:#7c3aed;color:#fff;cursor:pointer;font-weight:600;font-size:12px;';
+    savedHubBtn.onclick = () => sendToHub('saved');
+
+    btnRowSaved.append(savedRunBtn, savedHubBtn);
+    cardSaved.append(savedMetaEl, scopeRow, btnRowSaved);
+
+    cardTrack.append(cardProfile, cardSaved);
+    viewport.appendChild(cardTrack);
+
+    // Collapsible More Drawer
     moreToggleBtn = document.createElement('button');
     moreToggleBtn.style.cssText = 'background:transparent;border:none;color:#94a3b8;cursor:pointer;font-size:11px;text-align:left;padding:2px 0;';
     moreToggleBtn.onclick = () => {
@@ -2198,18 +2570,40 @@
     clearBtn.style.cssText = 'flex:0.85;padding:5px 6px;border:none;border-radius:6px;background:#3f3f46;color:#e4e4e7;cursor:pointer;font-size:11px;';
     clearBtn.onclick = async () => {
       state.stopFlag = true;
-      for (const b of BUCKETS) state[b].clear();
-      for (const k of ['posts', 'reels', 'tagged', 'saved']) {
-        const tpl = state.gqlTemplates[k];
-        if (tpl) {
+      if (state.activeCard === 'saved') {
+        state.saved.clear();
+        for (const tpl of state.savedTemplates.values()) {
           tpl.lastCursor = null;
           tpl.hasNextPage = true;
           tpl.restartFromStart = true;
           tpl.fullSweepDone = false;
         }
+        if (state.gqlTemplates.saved) {
+          state.gqlTemplates.saved.lastCursor = null;
+          state.gqlTemplates.saved.hasNextPage = true;
+          state.gqlTemplates.saved.restartFromStart = true;
+          state.gqlTemplates.saved.fullSweepDone = false;
+        }
+        scheduleSave();
+        setStatus(getT().savedCleared, 'info', 'saved');
+      } else {
+        for (const b of ['posts', 'reels', 'tagged', 'stories']) state[b].clear();
+        for (const k of ['posts', 'reels', 'tagged']) {
+          const tpl = state.gqlTemplates[k];
+          if (tpl) {
+            tpl.lastCursor = null;
+            tpl.hasNextPage = true;
+            tpl.restartFromStart = true;
+            tpl.fullSweepDone = false;
+          }
+        }
+        if (state.saved.size === 0 && state.username) {
+          await idbDelete(state.username);
+        } else {
+          scheduleSave();
+        }
+        setStatus(getT().profileCleared, 'info', 'profile');
       }
-      if (state.username) await idbDelete(state.username);
-      setStatus(getT().cleared, 'info');
       updateUI();
     };
     btnRow2.append(exportBtn, importBtn, clearBtn);
@@ -2218,7 +2612,7 @@
     tplEl.style.cssText = 'font-size:10px;color:#64748b;font-family:ui-monospace,SFMono-Regular,monospace;';
 
     moreDrawer.append(embedWrap, btnRow2, tplEl);
-    bodyWrap.append(statusEl, countEl, optRow, btnRow1, moreToggleBtn, moreDrawer, fileInput);
+    bodyWrap.append(switcherRow, statusEl, viewport, moreToggleBtn, moreDrawer, fileInput);
     uiBox.append(headRow, bodyWrap);
     document.body.appendChild(uiBox);
     updateUI();
@@ -2229,25 +2623,86 @@
     if (!titleEl) return;
     const t = getT();
     const user = state.username || getUsernameFromPath() || '—';
-    const merged = mergeBuckets(true);
-    let mediaCount = 0;
-    for (const p of merged.values()) {
-      mediaCount += p.media.length;
+    const isSavedCard = state.activeCard === 'saved';
+
+    if (cardTrack) {
+      cardTrack.style.transform = isSavedCard ? 'translateX(-50%)' : 'translateX(0%)';
+    }
+    if (tabProfileBtn && tabSavedBtn) {
+      tabProfileBtn.textContent = t.tabCardProfile;
+      tabSavedBtn.textContent = state.saved.size > 0 ? `${t.tabCardSaved} (${state.saved.size})` : t.tabCardSaved;
+      tabProfileBtn.style.background = !isSavedCard ? '#2563eb' : 'transparent';
+      tabProfileBtn.style.color = !isSavedCard ? '#fff' : '#94a3b8';
+      tabSavedBtn.style.background = isSavedCard ? '#7c3aed' : 'transparent';
+      tabSavedBtn.style.color = isSavedCard ? '#fff' : '#94a3b8';
+    }
+    if (slideArrowBtn) {
+      slideArrowBtn.textContent = isSavedCard ? '‹' : '›';
+      slideArrowBtn.title = isSavedCard ? t.slideToProfileTitle : t.slideToSavedTitle;
     }
 
     titleEl.textContent = `@${user}`;
-    summaryPillEl.textContent = t.summaryPill(merged.size, mediaCount);
+    if (isSavedCard) {
+      const mergedSaved = mergeBuckets('saved');
+      let savedMedia = 0;
+      const cols = new Set();
+      for (const p of mergedSaved.values()) {
+        savedMedia += p.media.length;
+        for (const c of p.collections || []) if (c) cols.add(c);
+        if (p.collection_name) cols.add(p.collection_name);
+      }
+      summaryPillEl.textContent = t.savedSummaryPill(mergedSaved.size, savedMedia);
+      summaryPillEl.style.background = 'rgba(124,58,237,0.22)';
+      summaryPillEl.style.borderColor = 'rgba(139,92,246,0.5)';
+      summaryPillEl.style.color = '#ddd6fe';
 
+      const routeInfo = getSavedRouteInfo();
+      const hasCol = !!routeInfo.colId;
+      if (!hasCol && state.savedScope === 'current') state.savedScope = 'all';
+
+      const savedPills = [`${t.statSaved} ${state.saved.size}`];
+      if (cols.size > 0) savedPills.push(t.savedColsPill(cols.size));
+      if (hasCol) savedPills.push(`📁 ${routeInfo.fallbackName}`);
+      savedMetaEl.innerHTML = savedPills
+        .map((txt) => `<span style="background:#1f1c2e;border:1px solid #3c3258;padding:2px 7px;border-radius:6px;">${txt}</span>`)
+        .join('');
+
+      if (scopeCurBtn && scopeAllBtn) {
+        scopeCurBtn.style.display = hasCol ? 'block' : 'none';
+        if (hasCol) {
+          scopeCurBtn.textContent = t.savedScopeCurrent(routeInfo.fallbackName);
+          scopeCurBtn.title = routeInfo.fallbackName;
+          const curOn = state.savedScope === 'current';
+          scopeCurBtn.style.background = curOn ? 'rgba(124,58,237,0.28)' : '#1a1e28';
+          scopeCurBtn.style.border = `1px solid ${curOn ? '#8b5cf6' : '#2e3545'}`;
+          scopeCurBtn.style.color = curOn ? '#f3e8ff' : '#94a3b8';
+        }
+        scopeAllBtn.textContent = t.savedScopeAll;
+        const allOn = !hasCol || state.savedScope === 'all';
+        scopeAllBtn.style.background = allOn ? 'rgba(124,58,237,0.28)' : '#1a1e28';
+        scopeAllBtn.style.border = `1px solid ${allOn ? '#8b5cf6' : '#2e3545'}`;
+        scopeAllBtn.style.color = allOn ? '#f3e8ff' : '#94a3b8';
+      }
+    } else {
+      const mergedProfile = mergeBuckets('profile');
+      let mediaCount = 0;
+      for (const p of mergedProfile.values()) mediaCount += p.media.length;
+      summaryPillEl.textContent = t.summaryPill(mergedProfile.size, mediaCount);
+      summaryPillEl.style.background = 'rgba(59,130,246,0.2)';
+      summaryPillEl.style.borderColor = 'rgba(59,130,246,0.45)';
+      summaryPillEl.style.color = '#bfdbfe';
+    }
+
+    if (!isSavedCard && state.expectedPostCount === null && state.username) {
+      const hc = parsePostCountFromHeader(document);
+      if (hc !== null) state.expectedPostCount = hc;
+    }
     const pTotal = state.expectedPostCount !== null ? `/${state.expectedPostCount}` : '';
-    const onSaved = getSavedRouteInfo().isSaved;
     const pillItems = [
       { txt: `${t.statPosts} ${state.posts.size}${pTotal}`, on: !!state.opts.posts },
       { txt: `${t.statReels} ${state.reels.size}`, on: !!state.opts.reels },
       { txt: `${t.statTagged} ${state.tagged.size}`, on: !!state.opts.tagged },
     ];
-    if (state.saved.size > 0 || state.opts.saved || onSaved) {
-      pillItems.push({ txt: `${t.statSaved} ${state.saved.size}`, on: !!state.opts.saved });
-    }
     if (state.stories.size > 0) pillItems.push({ txt: `${t.statStories} ${state.stories.size}`, on: true });
     countEl.innerHTML = pillItems
       .map(({ txt, on }) =>
@@ -2260,7 +2715,8 @@
     const tr = fmtTpl(state.gqlTemplates.reels);
     const tt = fmtTpl(state.gqlTemplates.tagged);
     const tsv = fmtTpl(state.gqlTemplates.saved);
-    tplEl.textContent = t.tplLine(tp, tr, tt, tsv, state.gqlSeenCount, state.userId || t.uidPending);
+    const filtSuffix = state.filteredCount > 0 ? ` | Filtered:${state.filteredCount}` : '';
+    tplEl.textContent = t.tplLine(tp, tr, tt, tsv, state.gqlSeenCount, state.userId || t.uidPending) + filtSuffix;
 
     if (langBtn) {
       langBtn.textContent = state.lang === 'zh' ? 'EN' : '中文';
@@ -2270,43 +2726,87 @@
     if (optPostsSpan) optPostsSpan.textContent = t.statPosts;
     if (optReelsSpan) optReelsSpan.textContent = t.statReels;
     if (optTaggedSpan) optTaggedSpan.textContent = t.statTagged;
-    if (optSavedSpan) optSavedSpan.textContent = t.statSaved;
-    if (optSavedCb) optSavedCb.checked = !!state.opts.saved;
     if (embedLabelNode) embedLabelNode.textContent = t.embedLabel;
     if (batchLabelNode) batchLabelNode.textContent = t.batchLabel;
     if (batchInput) batchInput.title = t.batchTitle;
     if (hubBtn) hubBtn.textContent = t.btnSendHub;
+    if (savedHubBtn) savedHubBtn.textContent = t.btnSendHub;
     if (moreToggleBtn) moreToggleBtn.textContent = state.showMore ? t.moreOpen : t.moreClosed;
     if (exportBtn) exportBtn.textContent = t.btnExport;
     if (importBtn) importBtn.textContent = t.btnImport;
     if (clearBtn) clearBtn.textContent = t.btnClear;
 
     const remSec = getRemainingCooldownSec();
-    const hasAnyTpl = !!(state.gqlTemplates.posts || state.gqlTemplates.reels || state.gqlTemplates.tagged || state.gqlTemplates.saved);
     if (!state.running && remSec > 0) {
       statusEl.textContent = t.cooldownMsg(remSec);
       applyStatusStyle(statusEl, 'warn');
-    } else if (!state.running && !hasAnyTpl && state.statusText === t.ready) {
-      statusEl.textContent = t.hintScroll;
-      applyStatusStyle(statusEl, 'info');
+    } else if (isSavedCard) {
+      if (state.savedStatusText) {
+        statusEl.textContent = state.savedStatusText;
+        applyStatusStyle(statusEl, state.savedStatusTone || 'info');
+      } else {
+        const routeInfo = getSavedRouteInfo();
+        statusEl.textContent = routeInfo.colId && state.savedScope === 'current'
+          ? t.savedReadyCol(routeInfo.fallbackName)
+          : t.savedReadyAll;
+        applyStatusStyle(statusEl, 'info');
+      }
     } else {
-      statusEl.textContent = state.statusText;
-      applyStatusStyle(statusEl, state.statusTone || 'info');
+      const hasProfileTpl = !!(state.gqlTemplates.posts || state.gqlTemplates.reels || state.gqlTemplates.tagged);
+      if (!state.running && !hasProfileTpl && state.statusText === t.ready) {
+        statusEl.textContent = t.hintScroll;
+        applyStatusStyle(statusEl, 'info');
+      } else {
+        statusEl.textContent = state.statusText;
+        applyStatusStyle(statusEl, state.statusTone || 'info');
+      }
     }
 
-    if (runBtn) {
+    const styleFetchBtn = (btn, idleLabel) => {
+      if (!btn) return;
       if (state.running) {
-        runBtn.textContent = t.btnStop;
-        runBtn.style.background = '#dc2626';
-        runBtn.disabled = false;
+        btn.textContent = t.btnStop;
+        btn.style.background = '#dc2626';
+        btn.disabled = false;
       } else if (remSec > 0) {
-        runBtn.textContent = t.cooldownBtn(remSec);
-        runBtn.style.background = '#52525b';
-        runBtn.disabled = true;
+        btn.textContent = t.cooldownBtn(remSec);
+        btn.style.background = '#52525b';
+        btn.disabled = true;
       } else {
-        runBtn.textContent = t.btnRunStep;
-        runBtn.style.background = '#2563eb';
-        runBtn.disabled = false;
+        btn.textContent = idleLabel;
+        btn.style.background = '#2563eb';
+        btn.disabled = false;
+      }
+    };
+    styleFetchBtn(runBtn, t.btnFetchProfile);
+    styleFetchBtn(savedRunBtn, t.btnFetchSaved);
+
+    // Show transparent count-gap explanation if Posts finished (hasNextPage=false) with fewer items than profile header
+    if (gapNoticeWrap && gapNoticeBtn && gapNoticeBody) {
+      const pTpl = state.gqlTemplates.posts;
+      const postsFinished = !!pTpl && !pTpl.hasNextPage && !state.running;
+      // Count unique own posts + reels (excluding tagged)
+      const ownCodes = new Set([...state.posts.keys(), ...state.reels.keys()]);
+      const gotOwn = ownCodes.size;
+      const exp = state.expectedPostCount;
+      const diff = typeof exp === 'number' && exp > 0 ? exp - gotOwn : 0;
+
+      if (postsFinished && diff > 0) {
+        gapNoticeWrap.style.display = 'flex';
+        gapNoticeBtn.textContent = state.gapNoticeOpen
+          ? t.gapTitleOpen(gotOwn, exp, diff)
+          : t.gapTitle(gotOwn, exp, diff);
+        gapNoticeBody.style.display = state.gapNoticeOpen ? 'block' : 'none';
+        if (state.gapNoticeOpen) {
+          const lines = [];
+          const reelsUnfetched = !state.gqlTemplates.reels || state.gqlTemplates.reels.hasNextPage;
+          if (reelsUnfetched) lines.push(t.gapReasonReels);
+          lines.push(t.gapReasonIg);
+          lines.push(t.gapReasonFooter);
+          gapNoticeBody.innerHTML = lines.map((l) => `<div style="margin-bottom:3px;">${l}</div>`).join('');
+        }
+      } else {
+        gapNoticeWrap.style.display = 'none';
       }
     }
   }
