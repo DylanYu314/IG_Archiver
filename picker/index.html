@@ -146,6 +146,87 @@
     button.ghost:hover { color: var(--text); background: #1e2330; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
 
+    /* Persistent Background Jobs Bar (survives page reloads & new manifests) */
+    #jobsSection {
+      display: none;
+      margin: 12px 16px 0;
+      padding: 11px 14px;
+      background: #131722;
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      border-radius: 12px;
+      flex-direction: column;
+      gap: 9px;
+    }
+    #jobsSection.visible { display: flex; }
+    .jobs-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .jobs-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: #93c5fd;
+      letter-spacing: 0.02em;
+    }
+    .jobs-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      flex: 1;
+    }
+    .job-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: #1d2230;
+      color: #e2e8f0;
+      cursor: pointer;
+    }
+    .job-chip.active {
+      border-color: var(--accent);
+      background: rgba(59, 130, 246, 0.22);
+      color: #fff;
+    }
+    .job-chip.running {
+      border-color: rgba(59, 130, 246, 0.65);
+    }
+    .job-chip.done { color: #86efac; }
+    .job-chip.stopped { color: #fcd34d; }
+    .job-chip.error { color: #fca5a5; }
+    .jobs-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-left: auto;
+    }
+    #jobsLogBox {
+      display: none;
+      margin: 0;
+      padding: 10px 12px;
+      background: #090b10;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #d1d5db;
+      max-height: 240px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    #jobsLogBox.visible { display: block; }
+    #hubManifestSelect {
+      display: none;
+      max-width: 240px;
+      font-size: 12px;
+    }
+
     /* Local Download Panel */
     #downloadPanel {
       display: none;
@@ -450,6 +531,7 @@
         <input id="fileInput" type="file" accept=".json,application/json" hidden />
       </label>
       <button id="refreshHubBtn" style="display:none"></button>
+      <select id="hubManifestSelect"></select>
       <button id="exportBtn" disabled></button>
       <div id="stats" class="summary-bar empty"></div>
       <button id="langBtn" type="button"></button>
@@ -489,10 +571,22 @@
     </div>
   </header>
 
+  <section id="jobsSection">
+    <div class="jobs-header">
+      <span class="jobs-title" id="jobsTitle"></span>
+      <div class="jobs-chips" id="jobsChips"></div>
+      <div class="jobs-actions">
+        <button id="jobStopBtn" class="danger" style="display:none;padding:4px 10px;font-size:12px" type="button"></button>
+        <button id="jobOpenFolderBtn" style="display:none;padding:4px 10px;font-size:12px" type="button"></button>
+        <button id="jobToggleLogBtn" class="ghost" style="padding:4px 8px;font-size:12px" type="button"></button>
+      </div>
+    </div>
+    <pre id="jobsLogBox"></pre>
+  </section>
+
   <section id="downloadPanel">
     <div class="dl-main-row">
       <button id="startDlBtn" class="success" disabled></button>
-      <button id="stopDlBtn" class="danger" style="display:none"></button>
       <button id="openFolderBtn" disabled></button>
 
       <label class="opt-item">
@@ -553,7 +647,6 @@
       </label>
     </div>
 
-    <pre id="logBox"></pre>
   </section>
 
   <div id="dropzone">
@@ -640,7 +733,16 @@
         jobRunning: '正在下载中，请稍候...',
         jobDone: '全部完成！',
         jobStopped: '已停止（已下好的文件会保留）。',
-        jobErr: (rc) => `任务结束（退出码 ${rc}），请查看下方日志。`,
+        jobErr: (rc) => `任务结束（退出码 ${rc}），请查看任务日志。`,
+        jobsTitle: '后台任务:',
+        jobShowLog: '展开日志',
+        jobHideLog: '收起日志',
+        jobStartedBg: (lbl) => `已加入后台下载：${lbl}`,
+        jobBadgeRunning: '下载中',
+        jobBadgeDone: '完成',
+        jobBadgeStopped: '已停',
+        jobBadgeErr: '出错',
+        recentPushesTitle: '切换最近推送的清单',
         dropTitleHub: '在 Instagram 面板点「2. 发送到总控台」，或将 <code>*_manifest.json</code> 拖到这里',
         dropSubHub: '已连接本地总控台：勾选后直接点下载，无需打开命令行。',
         dropTitleOffline: '将 <code>*_manifest.json</code> 拖到这里，或点击上方「导入 JSON」',
@@ -725,7 +827,16 @@
         jobRunning: 'Downloading...',
         jobDone: 'All done!',
         jobStopped: 'Stopped (completed files are kept).',
-        jobErr: (rc) => `Finished with exit code ${rc}. Check logs below.`,
+        jobErr: (rc) => `Finished with exit code ${rc}. Check task logs.`,
+        jobsTitle: 'Tasks:',
+        jobShowLog: 'Show Log',
+        jobHideLog: 'Hide Log',
+        jobStartedBg: (lbl) => `Started in background: ${lbl}`,
+        jobBadgeRunning: 'Running',
+        jobBadgeDone: 'Done',
+        jobBadgeStopped: 'Stopped',
+        jobBadgeErr: 'Error',
+        recentPushesTitle: 'Switch between recently pushed manifests',
         dropTitleHub: 'Click "2. Send to Hub" on Instagram, or drop <code>*_manifest.json</code> here',
         dropSubHub: 'Connected to Local Control Hub: pick items and download directly — no terminal needed.',
         dropTitleOffline: 'Drop <code>*_manifest.json</code> here, or click "Import JSON" above',
@@ -768,6 +879,8 @@
       hubMode: false,
       env: null,
       manifest: null,
+      manifestId: null,
+      recentManifests: [],
       tab: 'all',
       typeFilter: 'all',
       collectionFilter: 'all',
@@ -775,10 +888,13 @@
       expandCarousels: true, // Default ON: multi-item posts shown adjacent with shared group banner!
       showAdv: false,
       activeModalPost: null,
-      jobId: null,
-      jobRunning: false,
+      jobs: [],
+      activeJobId: null,
+      showJobLog: true,
       logOffset: 0,
+      startingDownload: false,
       pollTimer: null,
+      jobsListTimer: null,
     };
 
     const $ = (s) => document.querySelector(s);
@@ -789,7 +905,8 @@
     const statsEl = $('#stats');
     const exportBtn = $('#exportBtn');
     const downloadPanel = $('#downloadPanel');
-    const logBox = $('#logBox');
+    const jobsSection = $('#jobsSection');
+    const jobsLogBox = $('#jobsLogBox');
 
     function isMediaSelected(post, m) {
       return post.selected !== false && m.selected !== false;
@@ -832,7 +949,7 @@
       s1.className = 'step'; s2.className = 'step'; s3.className = 'step';
       if (!state.manifest) {
         s1.classList.add('active');
-      } else if (state.jobRunning || state.jobId) {
+      } else if (state.jobs.some((j) => j.status === 'running') || state.activeJobId) {
         s1.classList.add('done'); s2.classList.add('done'); s3.classList.add('active');
       } else {
         s1.classList.add('done'); s2.classList.add('active');
@@ -927,8 +1044,13 @@
       $('#optCookies').options[0].textContent = t.cookiesNone;
       $('#tipCookies').title = t.tipCookies;
 
-      $('#stopDlBtn').textContent = t.stopDl;
+      $('#jobStopBtn').textContent = t.stopDl;
+      $('#jobOpenFolderBtn').textContent = t.openFolder;
       $('#openFolderBtn').textContent = t.openFolder;
+      $('#jobsTitle').textContent = t.jobsTitle;
+      $('#jobToggleLogBtn').textContent = state.showJobLog ? t.jobHideLog : t.jobShowLog;
+      $('#hubManifestSelect').title = t.recentPushesTitle;
+      renderJobsBar();
 
       $('#dropTitle').innerHTML = state.hubMode ? t.dropTitleHub : t.dropTitleOffline;
       $('#dropSub').innerHTML = state.hubMode ? t.dropSubHub : t.dropSubOffline;
@@ -1022,7 +1144,7 @@
       statsEl.className = 'summary-bar';
       statsEl.innerHTML = t.statsHtml(state.manifest.username, selPosts, totPosts, selFiles, totFiles, visCount);
       exportBtn.disabled = selFiles === 0;
-      $('#startDlBtn').disabled = !state.hubMode || selFiles === 0 || state.jobRunning;
+      $('#startDlBtn').disabled = !state.hubMode || selFiles === 0 || state.startingDownload;
       $('#openFolderBtn').disabled = !state.hubMode || !state.manifest.username;
       updateStartButtonLabel();
     }
@@ -1368,7 +1490,32 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     }
 
-    // ---- Hub API integration ----
+    // ---- Hub API integration (Persistent Background Jobs + Recent Manifests) ----
+    async function refreshRecentManifests() {
+      if (!state.hubMode) return;
+      try {
+        const resp = await fetch('/api/manifests');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (!data.ok || !Array.isArray(data.manifests)) return;
+        state.recentManifests = data.manifests;
+        const sel = $('#hubManifestSelect');
+        if (data.manifests.length <= 1) {
+          sel.style.display = 'none';
+          return;
+        }
+        sel.innerHTML = '';
+        for (const m of data.manifests) {
+          const opt = document.createElement('option');
+          opt.value = m.id;
+          opt.textContent = `${m.label} (${m.post_count})`;
+          sel.appendChild(opt);
+        }
+        if (state.manifestId) sel.value = state.manifestId;
+        sel.style.display = 'inline-block';
+      } catch (_) {}
+    }
+
     async function fetchHubManifest(id = null, silent = false) {
       const url = id ? `/api/manifest?id=${encodeURIComponent(id)}` : '/api/manifest/latest';
       const resp = await fetch(url);
@@ -1378,10 +1525,95 @@
       }
       const data = await resp.json();
       if (data.ok && data.manifest) {
+        state.manifestId = data.id || id;
         loadManifestObject(data.manifest);
+        if (state.manifestId) {
+          const sel = $('#hubManifestSelect');
+          if (sel) sel.value = state.manifestId;
+        }
+        await refreshRecentManifests();
         return true;
       }
       return false;
+    }
+
+    function getActiveJobMeta() {
+      return state.jobs.find((j) => j.job_id === state.activeJobId) || null;
+    }
+
+    function renderJobsBar() {
+      const t = getT();
+      if (!state.hubMode || state.jobs.length === 0) {
+        jobsSection.classList.remove('visible');
+        return;
+      }
+      jobsSection.classList.add('visible');
+      const chipsWrap = $('#jobsChips');
+      chipsWrap.innerHTML = '';
+
+      for (const j of state.jobs.slice(0, 8)) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        const isAct = j.job_id === state.activeJobId;
+        chip.className = `job-chip ${j.status}${isAct ? ' active' : ''}`;
+        const icon = j.status === 'running' ? '⏳' : j.status === 'done' ? '✓' : j.status === 'stopped' ? '⏹' : '✗';
+        const stTxt = j.status === 'running' ? t.jobBadgeRunning : j.status === 'done' ? t.jobBadgeDone : j.status === 'stopped' ? t.jobBadgeStopped : t.jobBadgeErr;
+        chip.textContent = `${icon} ${j.label} (${stTxt})`;
+        chip.onclick = () => selectJob(j.job_id, true);
+        chipsWrap.appendChild(chip);
+      }
+
+      const active = getActiveJobMeta();
+      $('#jobStopBtn').style.display = active && active.status === 'running' ? 'inline-block' : 'none';
+      $('#jobOpenFolderBtn').style.display = active && active.username ? 'inline-block' : 'none';
+      $('#jobToggleLogBtn').textContent = state.showJobLog ? t.jobHideLog : t.jobShowLog;
+      jobsLogBox.classList.toggle('visible', !!active && state.showJobLog);
+    }
+
+    function selectJob(jobId, openLog = true) {
+      if (state.pollTimer) {
+        clearTimeout(state.pollTimer);
+        state.pollTimer = null;
+      }
+      const changed = state.activeJobId !== jobId;
+      state.activeJobId = jobId;
+      if (openLog) state.showJobLog = true;
+      if (changed) {
+        jobsLogBox.textContent = '';
+        state.logOffset = 0;
+      }
+      renderJobsBar();
+      pollActiveJob();
+    }
+
+    async function syncJobsFromServer(autoAttach = false) {
+      if (!state.hubMode) return;
+      try {
+        const resp = await fetch('/api/jobs');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (!data.ok || !Array.isArray(data.jobs)) return;
+        state.jobs = data.jobs;
+
+        if (autoAttach && !state.activeJobId && state.jobs.length > 0) {
+          const running = state.jobs.find((j) => j.status === 'running');
+          if (running) {
+            selectJob(running.job_id, true);
+          } else {
+            // Show recent completed job chip without forcing log box open unless clicked
+            state.activeJobId = state.jobs[0].job_id;
+            state.showJobLog = false;
+          }
+        }
+        renderJobsBar();
+        updateSteps();
+
+        const anyRunning = state.jobs.some((j) => j.status === 'running');
+        if (state.jobsListTimer) clearTimeout(state.jobsListTimer);
+        if (anyRunning) {
+          state.jobsListTimer = setTimeout(() => syncJobsFromServer(false), 2000);
+        }
+      } catch (_) {}
     }
 
     async function initHub() {
@@ -1396,17 +1628,22 @@
         $('#refreshHubBtn').style.display = 'inline-block';
         applyStaticLang();
 
+        // Always reconnect to any running/recent background downloads first!
+        await syncJobsFromServer(true);
+
         const qsId = new URLSearchParams(location.search).get('id');
         if (qsId) {
           await fetchHubManifest(qsId, true);
         } else if (data.latest_manifest_id) {
           await fetchHubManifest(data.latest_manifest_id, true);
+        } else {
+          await refreshRecentManifests();
         }
       } catch (_) {}
     }
 
     async function startDownload() {
-      if (!state.hubMode || !state.manifest || state.jobRunning) return;
+      if (!state.hubMode || !state.manifest || state.startingDownload) return;
       const t = getT();
       const options = {
         only: $('#optOnly').value,
@@ -1419,11 +1656,7 @@
         lang: state.lang,
       };
 
-      logBox.textContent = '';
-      logBox.classList.add('visible');
-      state.logOffset = 0;
-      state.jobRunning = true;
-      $('#stopDlBtn').style.display = 'inline-block';
+      state.startingDownload = true;
       $('#jobStatus').textContent = t.jobRunning;
       $('#jobStatus').style.color = '#93c5fd';
       updateStats();
@@ -1437,61 +1670,75 @@
         });
         const data = await resp.json();
         if (!data.ok) throw new Error(data.error || 'Failed to start job');
-        state.jobId = data.job_id;
-        pollJob();
+        $('#jobStatus').textContent = t.jobStartedBg(data.label || `@${data.username}`);
+        $('#jobStatus').style.color = '#93c5fd';
+        await syncJobsFromServer(false);
+        selectJob(data.job_id, true);
       } catch (err) {
-        state.jobRunning = false;
-        $('#stopDlBtn').style.display = 'none';
         $('#jobStatus').textContent = String(err.message || err);
         $('#jobStatus').style.color = '#f87171';
-        updateStats();
+      } finally {
+        setTimeout(() => {
+          state.startingDownload = false;
+          updateStats();
+        }, 600);
       }
     }
 
-    async function pollJob() {
-      if (!state.jobId) return;
+    async function pollActiveJob() {
+      const targetId = state.activeJobId;
+      if (!targetId) return;
       try {
-        const resp = await fetch(`/api/job/${encodeURIComponent(state.jobId)}?offset=${state.logOffset}`);
+        const resp = await fetch(`/api/job/${encodeURIComponent(targetId)}?offset=${state.logOffset}`);
         const data = await resp.json();
+        if (state.activeJobId !== targetId) return;
         if (data.ok && Array.isArray(data.lines) && data.lines.length > 0) {
-          logBox.textContent += (logBox.textContent ? '\n' : '') + data.lines.join('\n');
-          logBox.scrollTop = logBox.scrollHeight;
+          jobsLogBox.textContent += (jobsLogBox.textContent ? '\n' : '') + data.lines.join('\n');
+          jobsLogBox.scrollTop = jobsLogBox.scrollHeight;
           state.logOffset = data.next_offset;
         }
+        const meta = state.jobs.find((j) => j.job_id === targetId);
+        if (meta && data.status && meta.status !== data.status) {
+          meta.status = data.status;
+          meta.exit_code = data.exit_code;
+          renderJobsBar();
+        }
         if (data.status === 'running') {
-          state.pollTimer = setTimeout(pollJob, 400);
+          state.pollTimer = setTimeout(pollActiveJob, 400);
           return;
         }
-        state.jobRunning = false;
-        $('#stopDlBtn').style.display = 'none';
         const t = getT();
         if (data.status === 'done') {
-          $('#jobStatus').textContent = t.jobDone;
+          $('#jobStatus').textContent = `${data.label || ''} · ${t.jobDone}`;
           $('#jobStatus').style.color = '#4ade80';
         } else if (data.status === 'stopped') {
-          $('#jobStatus').textContent = t.jobStopped;
+          $('#jobStatus').textContent = `${data.label || ''} · ${t.jobStopped}`;
           $('#jobStatus').style.color = '#fbbf24';
         } else {
-          $('#jobStatus').textContent = t.jobErr(data.exit_code);
+          $('#jobStatus').textContent = `${data.label || ''} · ${t.jobErr(data.exit_code)}`;
           $('#jobStatus').style.color = '#f87171';
         }
+        syncJobsFromServer(false);
         updateStats();
       } catch (_) {
-        state.pollTimer = setTimeout(pollJob, 800);
+        if (state.activeJobId === targetId) {
+          state.pollTimer = setTimeout(pollActiveJob, 800);
+        }
       }
     }
 
-    async function stopDownload() {
-      if (!state.jobId) return;
-      await fetch(`/api/job/${encodeURIComponent(state.jobId)}/stop`, { method: 'POST' }).catch(() => {});
+    async function stopActiveJob() {
+      if (!state.activeJobId) return;
+      await fetch(`/api/job/${encodeURIComponent(state.activeJobId)}/stop`, { method: 'POST' }).catch(() => {});
+      syncJobsFromServer(false);
     }
 
-    async function openFolder() {
-      if (!state.hubMode || !state.manifest?.username) return;
+    async function openFolderFor(username) {
+      if (!state.hubMode || !username) return;
       await fetch('/api/open-folder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: state.manifest.username }),
+        body: JSON.stringify({ username }),
       }).catch(() => {});
     }
 
@@ -1508,8 +1755,21 @@
     $('#refreshHubBtn').onclick = () => fetchHubManifest(null, false);
     $('#exportBtn').onclick = exportSelected;
     $('#startDlBtn').onclick = startDownload;
-    $('#stopDlBtn').onclick = stopDownload;
-    $('#openFolderBtn').onclick = openFolder;
+    $('#openFolderBtn').onclick = () => openFolderFor(state.manifest?.username);
+    $('#jobStopBtn').onclick = stopActiveJob;
+    $('#jobOpenFolderBtn').onclick = () => openFolderFor(getActiveJobMeta()?.username);
+    $('#jobToggleLogBtn').onclick = () => {
+      state.showJobLog = !state.showJobLog;
+      renderJobsBar();
+      if (state.showJobLog && state.activeJobId && state.logOffset === 0) pollActiveJob();
+    };
+    $('#hubManifestSelect').onchange = (e) => {
+      const id = e.target.value;
+      if (id) {
+        history.replaceState(null, '', `/?id=${encodeURIComponent(id)}`);
+        fetchHubManifest(id, false);
+      }
+    };
     $('#optDryRun').onchange = updateStartButtonLabel;
 
     $('#advToggleBtn').onclick = () => {

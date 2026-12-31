@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Local Control Hub server (M2) for IG Manifest Archiver.
+"""Local Control Hub server (M2.5+) for IG Manifest Archiver.
 
 Zero external dependencies (Python 3.10+ stdlib only).
 Listens strictly on 127.0.0.1 to bridge the browser userscript, visual Picker, and ig_download.py.
+Supports persistent background job tracking across page reloads and manifest switching.
 """
 
 import argparse
@@ -13,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +27,7 @@ PICKER_HTML = REPO_ROOT / "picker" / "index.html"
 DOWNLOADER_PY = DOWNLOADER_DIR / "ig_download.py"
 
 MANIFESTS: dict[str, dict] = {}
+MANIFEST_META: dict[str, dict] = {}
 LATEST_MANIFEST_ID: str | None = None
 JOBS: dict[str, dict] = {}
 STATE_LOCK = threading.Lock()
@@ -53,7 +56,29 @@ def open_local_folder(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path)])
 
 
-def run_download_job(job_id: str, cmd: list[str]) -> None:
+def summarize_manifest_label(data: dict) -> str:
+    user = str(data.get("username") or "instagram_user")
+    mode = str(data.get("archive_mode") or "profile")
+    posts = data.get("posts") or []
+    if mode == "saved":
+        cols = sorted(
+            {
+                str(p.get("collection_name")).strip()
+                for p in posts
+                if p.get("collection_name")
+            }
+        )
+        if len(cols) == 1:
+            return f"@{user} · Saved ({cols[0]})"
+        if len(cols) > 1:
+            return f"@{user} · Saved ({len(cols)} cols)"
+        return f"@{user} · Saved"
+    return f"@{user}"
+
+
+def run_download_job(
+    job_id: str, cmd: list[str], temp_manifest: Path | None = None
+) -> None:
     job = JOBS[job_id]
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
@@ -85,12 +110,20 @@ def run_download_job(job_id: str, cmd: list[str]) -> None:
                 job["status"] = "done" if rc == 0 else "error"
             job["exit_code"] = rc
             job["proc"] = None
+            job["finished_at"] = time.time()
     except Exception as exc:
         with STATE_LOCK:
             job["lines"].append(f"[Hub Error] {exc}")
             job["status"] = "error"
             job["exit_code"] = -1
             job["proc"] = None
+            job["finished_at"] = time.time()
+    finally:
+        if temp_manifest is not None:
+            try:
+                temp_manifest.unlink(missing_ok=True)
+            except Exception:
+                pass
 
 
 def build_handler(port: int):
@@ -174,16 +207,30 @@ def build_handler(port: int):
             if path == "/api/health":
                 with STATE_LOCK:
                     latest = LATEST_MANIFEST_ID
+                    running_jobs = sum(
+                        1 for j in JOBS.values() if j["status"] == "running"
+                    )
                 self._send_json(
                     200,
                     {
                         "ok": True,
-                        "hub_version": "2.5",
+                        "hub_version": "2.6",
                         "env": check_env(),
                         "latest_manifest_id": latest,
+                        "running_jobs": running_jobs,
                     },
                     allow_capture=True,
                 )
+                return
+
+            if path == "/api/manifests":
+                with STATE_LOCK:
+                    items = sorted(
+                        MANIFEST_META.values(),
+                        key=lambda m: m["received_at"],
+                        reverse=True,
+                    )
+                self._send_json(200, {"ok": True, "manifests": items})
                 return
 
             if path in ("/api/manifest", "/api/manifest/latest"):
@@ -197,6 +244,26 @@ def build_handler(port: int):
                 self._send_json(
                     200, {"ok": True, "id": target_id, "manifest": manifest}
                 )
+                return
+
+            if path == "/api/jobs":
+                with STATE_LOCK:
+                    items = [
+                        {
+                            "job_id": jid,
+                            "username": j["username"],
+                            "label": j["label"],
+                            "status": j["status"],
+                            "exit_code": j["exit_code"],
+                            "line_count": len(j["lines"]),
+                            "created_at": j["created_at"],
+                            "finished_at": j.get("finished_at"),
+                            "dry_run": j.get("dry_run", False),
+                        }
+                        for jid, j in JOBS.items()
+                    ]
+                items.sort(key=lambda x: x["created_at"], reverse=True)
+                self._send_json(200, {"ok": True, "jobs": items})
                 return
 
             if path.startswith("/api/job/"):
@@ -213,6 +280,9 @@ def build_handler(port: int):
                     new_lines = job["lines"][offset:]
                     resp = {
                         "ok": True,
+                        "job_id": job_id,
+                        "username": job["username"],
+                        "label": job["label"],
                         "status": job["status"],
                         "exit_code": job["exit_code"],
                         "lines": new_lines,
@@ -246,17 +316,30 @@ def build_handler(port: int):
                     )
                     return
                 mid = uuid.uuid4().hex[:12]
+                label = summarize_manifest_label(data)
                 with STATE_LOCK:
                     MANIFESTS[mid] = data
+                    MANIFEST_META[mid] = {
+                        "id": mid,
+                        "username": str(data.get("username") or ""),
+                        "label": label,
+                        "archive_mode": str(data.get("archive_mode") or "profile"),
+                        "post_count": len(data["posts"]),
+                        "media_count": sum(
+                            len(p.get("media") or []) for p in data["posts"]
+                        ),
+                        "received_at": time.time(),
+                    }
                     LATEST_MANIFEST_ID = mid
-                    # Keep memory bounded to last 10 manifests
-                    if len(MANIFESTS) > 10:
+                    # Keep memory bounded to last 15 manifests
+                    if len(MANIFESTS) > 15:
                         oldest = next(iter(MANIFESTS))
                         if oldest != mid:
                             MANIFESTS.pop(oldest, None)
+                            MANIFEST_META.pop(oldest, None)
                 hub_url = f"http://127.0.0.1:{port}/?id={mid}"
                 print(
-                    f"[Hub] Received manifest @{data.get('username', '?')} ({len(data['posts'])} posts) -> {hub_url}"
+                    f"[Hub] Received manifest {label} ({len(data['posts'])} posts) -> {hub_url}"
                 )
                 self._send_json(
                     200,
@@ -290,9 +373,13 @@ def build_handler(port: int):
                 username = sanitize_username(
                     str(manifest.get("username") or "instagram_user")
                 )
+                job_id = uuid.uuid4().hex[:12]
 
-                # Save manifest in downloader/ so ytdlp_archive.txt aligns with CLI runs
-                manifest_file = DOWNLOADER_DIR / f"{username}_hub_manifest.json"
+                # Per-job manifest file inside downloader/ so concurrent jobs never collide
+                # while keeping ytdlp_archive.txt aligned with CLI runs
+                manifest_file = (
+                    DOWNLOADER_DIR / f"{username}_hub_{job_id}_manifest.json"
+                )
                 manifest_file.write_text(
                     json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
                 )
@@ -333,7 +420,10 @@ def build_handler(port: int):
                 if lang in ("zh", "en"):
                     cmd.extend(["--lang", lang])
 
-                job_id = uuid.uuid4().hex[:12]
+                label = summarize_manifest_label(manifest)
+                if opts.get("dry_run"):
+                    label = f"{label} [Dry Run]"
+
                 with STATE_LOCK:
                     JOBS[job_id] = {
                         "status": "running",
@@ -344,14 +434,33 @@ def build_handler(port: int):
                         ],
                         "proc": None,
                         "username": username,
+                        "label": label,
+                        "created_at": time.time(),
+                        "finished_at": None,
+                        "dry_run": bool(opts.get("dry_run")),
                     }
+                    # Evict oldest finished jobs if > 20
+                    if len(JOBS) > 20:
+                        for old_id in list(JOBS.keys()):
+                            if len(JOBS) <= 20:
+                                break
+                            if old_id != job_id and JOBS[old_id]["status"] != "running":
+                                JOBS.pop(old_id, None)
 
                 t = threading.Thread(
-                    target=run_download_job, args=(job_id, cmd), daemon=True
+                    target=run_download_job,
+                    args=(job_id, cmd, manifest_file),
+                    daemon=True,
                 )
                 t.start()
                 self._send_json(
-                    200, {"ok": True, "job_id": job_id, "username": username}
+                    200,
+                    {
+                        "ok": True,
+                        "job_id": job_id,
+                        "username": username,
+                        "label": label,
+                    },
                 )
                 return
 
@@ -407,7 +516,7 @@ def main():
     url = f"http://127.0.0.1:{args.port}/"
     server = ThreadingHTTPServer(("127.0.0.1", args.port), build_handler(args.port))
     print("=" * 54)
-    print(f"  IG Manifest Archiver — Local Control Hub (M2)")
+    print("  IG Manifest Archiver — Local Control Hub (M2.5)")
     print(f"  URL: {url}")
     print("  Press Ctrl+C to stop.")
     print("=" * 54)
