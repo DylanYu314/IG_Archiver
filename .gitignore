@@ -14,7 +14,7 @@ Thumbs.db
 .vscode/
 
 # Saves files
-.jpg
-.png
-.webp
-.mp4
+*.jpg
+*.png
+*.webp
+*.mp4

@@ -54,7 +54,7 @@ I18N = {
         "arg_manifest": "油猴导出的 manifest.json 路径",
         "arg_only": "只跑哪一部分",
         "arg_workers": "CDN 直链并发数（默认 6）",
-        "arg_split": "按 reels/tagged/stories 分建子目录",
+        "arg_split": "按 posts/reels/tagged/stories 分建子目录",
         "arg_compat_jpg": "图片统一保存为 .jpg（兼容旧版命名）",
         "arg_prefer_ytdlp": "将 720p Embed 视频改走 yt-dlp+ffmpeg 获取 1080p HD",
         "arg_dry_run": "仅预览待下载/跳过/即将过期统计，不执行下载",
@@ -91,7 +91,7 @@ I18N = {
         "arg_manifest": "Path to manifest.json exported by the userscript or picker",
         "arg_only": "Run only one stage",
         "arg_workers": "CDN download worker threads (default: 6)",
-        "arg_split": "Sort media into reels/tagged/stories subfolders",
+        "arg_split": "Sort media into posts/reels/tagged/stories subfolders",
         "arg_compat_jpg": "Save all images with .jpg extension (legacy compatibility)",
         "arg_prefer_ytdlp": "Route 720p Embed videos through yt-dlp+ffmpeg for 1080p HD",
         "arg_dry_run": "Preview pending/skipped/expiring counts without downloading",
@@ -240,16 +240,19 @@ def find_existing_ytdlp_video(out_dir: Path, shortcode: str):
     return None
 
 
-def resolve_subdir(out_root: Path, sources, split_folders: bool) -> Path:
+def resolve_subdir(
+    out_root: Path, sources, split_folders: bool, product_type: str = ""
+) -> Path:
     if not split_folders:
         return out_root
-    if "story" in sources:
+    ptype = (product_type or "").lower()
+    if "story" in sources or ptype == "story":
         return out_root / "stories"
     if "tagged" in sources and "post" not in sources and "reel" not in sources:
         return out_root / "tagged"
-    if "reel" in sources and "post" not in sources:
+    if "reel" in sources or ptype == "clips":
         return out_root / "reels"
-    return out_root
+    return out_root / "posts"
 
 
 def build_tasks(
@@ -279,7 +282,8 @@ def build_tasks(
 
         code = post["shortcode"]
         sources = post.get("sources") or ["post"]
-        out_dir = resolve_subdir(out_root, sources, split_folders)
+        product_type = post.get("product_type") or ""
+        out_dir = resolve_subdir(out_root, sources, split_folders, product_type)
         stem = format_stem(post.get("taken_at"), code, post.get("pk"))
         media_list = post.get("media") or []
         multi = len(media_list) > 1
