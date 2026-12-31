@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Instagram Profile Manifest Archiver
 // @namespace    local.ig.archiver
-// @version      2.11.1
+// @version      2.12.1
 // @description  Two-card UI (Profile / Personal Saves) + direct Saved Collection API + IndexedDB + 429 protection + Local Control Hub bridge + bilingual EN/ZH (schema v2)
 // @match        https://www.instagram.com/*
 // @downloadURL  https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js
@@ -28,7 +28,7 @@
   const LANG_KEY = 'ig_archiver_lang_v1';
   const IDB_NAME = 'ig_archiver_db';
   const IDB_STORE = 'manifests';
-  const BUCKETS = ['posts', 'reels', 'tagged', 'saved', 'stories'];
+  const BUCKETS = ['posts', 'reels', 'tagged', 'stories'];
 
   const I18N = {
     zh: {
@@ -102,22 +102,26 @@
       slideToProfileTitle: '切换到「主页内容」卡片',
       btnFetchProfile: '1. 抓取主页',
       btnFetchSaved: '1. 抓取收藏',
-      savedReadyCol: (name) => `已识别合集「${name}」，直接点「1. 抓取收藏」即可`,
-      savedReadyAll: '就绪：直接点「1. 抓取收藏」获取全部收藏，或先点进某个合集',
-      savedScopeCurrent: (name) => `当前合集: ${name}`,
-      savedScopeAll: '全部收藏',
-      savedSummaryPill: (posts, media) => `收藏 ${posts} 帖 · ${media} 文件`,
-      savedColsPill: (n) => `${n} 个合集`,
-      savedCleared: '已清空已抓取的收藏记录（主页记录不受影响）',
+      savedReadyCol: (name) => `已进入收藏夹「${name}」，点「1. 抓取收藏」开始抓取`,
+      savedReadyAllPosts: '当前为「所有已保存帖子」（混合列表，不按收藏夹分目录）；点「1. 抓取收藏」即可',
+      savedNeedOpenFolder: '请先在页面点进一个具体收藏夹（或「所有帖子」），再点抓取',
+      savedScopeCurrent: (name, n) => `仅发当前: ${name} (${n})`,
+      savedScopeAllCached: (n) => `发全部已抓 (${n})`,
+      savedBadgeOverview: '📂 收藏夹总览页（请点进单个文件夹）',
+      savedBadgeAllPosts: '📋 所有已保存帖子（无文件夹分组）',
+      savedSummaryPill: (posts, media) => `待发 ${posts} 帖 · ${media} 文件`,
+      savedColsPill: (n) => `已缓存 ${n} 个收藏夹`,
+      savedCleared: '已清空本地所有收藏缓存（不影响主页缓存）',
+      savedClearedCol: (name) => `已清空收藏夹「${name}」缓存（不影响其他文件夹和主页）`,
       profileCleared: '已清空主页记录并重置进度（收藏记录不受影响）',
-      savedDone: (name, n) => `收藏「${name}」抓取完成（共 ${n} 帖）`,
-      savedEmpty: '未获取到收藏帖子（请确认已登录本人账号）',
-      savedNoCol: '当前页面不是具体合集，将抓取「全部收藏」',
-      gapTitle: (got, exp, diff) => `ℹ 接口已翻到底：已抓 ${got} / 主页标示 ${exp}（差 ${diff} 帖，点此看原因）`,
-      gapTitleOpen: (got, exp, diff) => `▾ 为何已抓 ${got} 帖少于主页标示的 ${exp} 帖（差 ${diff}）？`,
-      gapReasonReels: '• 尚未抓取 Reels：部分创作者会把 Reel 移出主页网格（仅在 Reels 页显示），但主页总数仍会计入。建议勾选「视频」并切到 Reels 标签页补抓。',
-      gapReasonIg: '• Instagram 官方计数差异：主页数字常包含试播 Reel、地区/年龄/版权受限内容，或已删除/归档但未及时扣减的缓存计数。',
-      gapReasonFooter: '• 接口确认：Instagram 服务器已返回 has_next_page=false（无更多分页），当前已是全部可访问内容。',
+      savedDone: (name, n) => `收藏夹「${name}」抓取完成（本夹 ${n} 帖）`,
+      savedEmpty: '未获取到收藏帖子（请确认已进入具体收藏夹并保持登录）',
+      savedNoCol: '请先点进一个具体收藏夹或「所有帖子」页面再抓取',
+      gapTitle: (got, exp, diff) => `ℹ 已翻到最后一页：共 ${got} / 主页标示 ${exp}（差 ${diff} 帖，点此看说明）`,
+      gapTitleOpen: (got, exp, diff) => `▾ 为什么抓到 ${got} 帖，比主页标示的 ${exp} 帖少 ${diff} 帖？`,
+      gapReasonReels: '• 尚未抓取 Reels：部分创作者会把 Reel 移出主页网格（只在 Reels 页展示），但主页总数仍会计入。建议勾选「视频」并切到 Reels 页补抓。',
+      gapReasonIg: '• Instagram 官方计数偏差：主页数字常包含订阅者专属贴、试播 Reel、地区/音乐版权受限内容，或删帖/归档后未扣减的官方缓存计数。',
+      gapReasonFooter: '• 已完整获取：当前已是 Instagram 返回的最后一页（在网页中手动滑到底也只能看到这么多）。',
     },
     en: {
       toggleLangTitle: 'Switch to Chinese (切换中文)',
@@ -190,22 +194,26 @@
       slideToProfileTitle: 'Switch to Profile card',
       btnFetchProfile: '1. Fetch Profile',
       btnFetchSaved: '1. Fetch Saves',
-      savedReadyCol: (name) => `Collection "${name}" detected — click "1. Fetch Saves"`,
-      savedReadyAll: 'Ready: click "1. Fetch Saves" for All Saved, or open a collection first',
-      savedScopeCurrent: (name) => `This collection: ${name}`,
-      savedScopeAll: 'All Saved',
-      savedSummaryPill: (posts, media) => `${posts} saved · ${media} files`,
-      savedColsPill: (n) => `${n} collections`,
-      savedCleared: 'Cleared captured Saves (Profile items untouched)',
+      savedReadyCol: (name) => `Inside collection "${name}" — click "1. Fetch Saves"`,
+      savedReadyAllPosts: 'Inside "All Posts" (flat feed without folder names) — click "1. Fetch Saves"',
+      savedNeedOpenFolder: 'Open a specific collection (or "All Posts") on Instagram first to fetch',
+      savedScopeCurrent: (name, n) => `Current only: ${name} (${n})`,
+      savedScopeAllCached: (n) => `All cached (${n})`,
+      savedBadgeOverview: '📂 Collections overview — open a folder first',
+      savedBadgeAllPosts: '📋 All Posts (flat timeline, no folder split)',
+      savedSummaryPill: (posts, media) => `${posts} ready · ${media} files`,
+      savedColsPill: (n) => `${n} cached folders`,
+      savedCleared: 'Cleared all Saved caches (Profile untouched)',
+      savedClearedCol: (name) => `Cleared collection "${name}" cache (other folders & Profile untouched)`,
       profileCleared: 'Cleared Profile items & cursors (Saves untouched)',
-      savedDone: (name, n) => `Saved "${name}" done (${n} posts total)`,
-      savedEmpty: 'No saved posts returned (make sure you are logged in)',
-      savedNoCol: 'Not inside a specific collection — fetching All Saved',
-      gapTitle: (got, exp, diff) => `ℹ Reached end of feed: ${got} / ${exp} shown (${diff} gap — why?)`,
+      savedDone: (name, n) => `Collection "${name}" done (${n} posts in folder)`,
+      savedEmpty: 'No saved posts returned (open a collection while logged in)',
+      savedNoCol: 'Please open a specific collection or "All Posts" first',
+      gapTitle: (got, exp, diff) => `ℹ Reached the last page: ${got} / ${exp} shown (${diff} gap — why?)`,
       gapTitleOpen: (got, exp, diff) => `▾ Why ${got} fetched vs. ${exp} on profile (${diff} gap)?`,
-      gapReasonReels: '• Reels not fetched yet: creators often remove Reels from the main grid (Reels-only), while Instagram still counts them in the header total. Check "Reels", open the Reels tab, and fetch again.',
-      gapReasonIg: '• Instagram counter drift & hidden items: header totals often include Trial Reels, region/age/copyright-restricted posts, or stale cache counts after deletions/archives.',
-      gapReasonFooter: '• Verified end of feed: Instagram returned has_next_page=false — all accessible posts have been captured.',
+      gapReasonReels: '• Reels not fetched yet: creators often hide Reels from the main grid (Reels tab only), while Instagram still counts them in the header total. Check "Reels", open the Reels tab, and fetch again.',
+      gapReasonIg: '• Instagram counter drift & hidden items: header totals often include subscriber-only posts, Trial Reels, region/music-restricted items, or stale counts after deletions/archives.',
+      gapReasonFooter: '• Complete capture: this is the final page Instagram serves (scrolling manually to the bottom shows the exact same posts).',
     },
   };
 
@@ -230,7 +238,7 @@
     posts: new Map(),
     reels: new Map(),
     tagged: new Map(),
-    saved: new Map(),
+    savedBuckets: new Map(), // key ('col:<id>' | 'all_posts') -> { id, name, items: Map }
     stories: new Map(),
     collectionNames: new Map(),
     savedTemplates: new Map(),
@@ -242,7 +250,7 @@
     },
     gqlSeenCount: 0,
     activeCard: 'profile',
-    savedScope: 'current',
+    savedSendScope: 'current',
     running: false,
     stopFlag: false,
     collapsed: false,
@@ -430,7 +438,17 @@
     saveTimer = setTimeout(() => {
       const u = state.username;
       if (!u || state.idbLoadedFor !== u) return;
-      const merged = Array.from(mergeBuckets().values());
+      const merged = Array.from(mergeBuckets('all_profile').values());
+      const savedBucketsSerialized = [];
+      for (const [bKey, bObj] of state.savedBuckets.entries()) {
+        if (bObj.items.size === 0) continue;
+        savedBucketsSerialized.push({
+          key: bKey,
+          id: bObj.id || null,
+          name: bObj.name || 'all_saved',
+          posts: Array.from(bObj.items.values()).map((p) => ({ ...p, sources: ['saved'] })),
+        });
+      }
       idbPut({
         key: u.toLowerCase(),
         username: u,
@@ -438,6 +456,8 @@
         expected_post_count: state.expectedPostCount,
         updated_at: Date.now(),
         posts: merged,
+        saved_buckets_version: 2,
+        saved_buckets: savedBucketsSerialized,
       });
     }, 600);
   }
@@ -450,7 +470,6 @@
       post: 'posts',
       reel: 'reels',
       tagged: 'tagged',
-      saved: 'saved',
       story: 'stories',
     };
     for (const raw of postsArr) {
@@ -479,6 +498,7 @@
         caption: typeof raw.caption === 'string' ? raw.caption : '',
         collection_name: typeof raw.collection_name === 'string' ? raw.collection_name : '',
         collections: Array.isArray(raw.collections) ? raw.collections : (raw.collection_name ? [raw.collection_name] : []),
+        collection_ids: Array.isArray(raw.collection_ids) ? raw.collection_ids : [],
         selected: raw.selected !== false,
         media: raw.media,
       };
@@ -502,6 +522,46 @@
       }
       const res = restorePostsIntoBuckets(rec.posts);
       backfilled = res.backfilledTs;
+      if (rec.saved_buckets_version === 2 && Array.isArray(rec.saved_buckets)) {
+        for (const sb of rec.saved_buckets) {
+          if (!sb || !sb.key || !Array.isArray(sb.posts)) continue;
+          const bObj = getOrCreateSavedBucket(sb.key, sb.id || null, sb.name || 'all_saved');
+          for (const raw of sb.posts) {
+            if (!raw || typeof raw.shortcode !== 'string' || !Array.isArray(raw.media)) continue;
+            let takenAt = typeof raw.taken_at === 'number' && raw.taken_at > 1000000000 ? raw.taken_at : null;
+            let takenAtSource = raw.taken_at_source || (takenAt !== null ? 'api' : null);
+            if (takenAt === null) {
+              const est = estimateTsFromPk(raw.pk);
+              if (est !== null) {
+                takenAt = est;
+                takenAtSource = 'pk_estimated';
+                backfilled++;
+              }
+            }
+            upsertIntoSavedBucket(
+              sb.key,
+              {
+                shortcode: raw.shortcode,
+                pk: String(raw.pk || ''),
+                taken_at: takenAt,
+                taken_at_source: takenAtSource,
+                owner_username: raw.owner_username || '',
+                is_owner: !!raw.is_owner,
+                product_type: raw.product_type || 'feed',
+                caption: typeof raw.caption === 'string' ? raw.caption : '',
+                collection_name: bObj.name,
+                collections: [bObj.name],
+                collection_ids: bObj.id ? [String(bObj.id)] : [],
+                selected: raw.selected !== false,
+                media: raw.media,
+              },
+              bObj.id,
+              bObj.name,
+              false
+            );
+          }
+        }
+      }
       if (res.total > 0 && !state.running) {
         const t = getT();
         setStatus(backfilled > 0 ? t.restoredWithTs(res.total, backfilled) : t.restored(res.total));
@@ -537,6 +597,40 @@
     return '';
   }
 
+  function makeSavedBucketKey(colId) {
+    return colId ? `col:${String(colId)}` : 'all_posts';
+  }
+
+  function getOrCreateSavedBucket(bKey, colId = null, colName = 'all_saved') {
+    let b = state.savedBuckets.get(bKey);
+    if (!b) {
+      b = { id: colId ? String(colId) : null, name: colName || 'all_saved', items: new Map() };
+      state.savedBuckets.set(bKey, b);
+    } else {
+      if (colId && !b.id) b.id = String(colId);
+      if (colName && colName !== 'all_saved' && (!b.name || b.name === 'all_saved' || b.name.startsWith('collection_'))) {
+        b.name = colName;
+      }
+    }
+    return b;
+  }
+
+  function getTotalCachedSavedCount() {
+    const codes = new Set();
+    for (const b of state.savedBuckets.values()) {
+      for (const code of b.items.keys()) codes.add(code);
+    }
+    return codes.size;
+  }
+
+  function getNonEmptySavedBucketCount() {
+    let n = 0;
+    for (const b of state.savedBuckets.values()) {
+      if (b.items.size > 0) n++;
+    }
+    return n;
+  }
+
   function getSavedRouteInfo() {
     const segs = location.pathname.split('/').filter(Boolean);
     let savedIdx = -1;
@@ -544,45 +638,101 @@
     else if (segs.length >= 1 && segs[0].toLowerCase() === 'saved') savedIdx = 0;
 
     if (savedIdx >= 0) {
-      const slug = segs[savedIdx + 1] || '';
-      const rawId = segs[savedIdx + 2] || '';
-      const colId = /^\d+$/.test(rawId) ? rawId : (/^\d+$/.test(slug) ? slug : null);
+      const tailSegs = segs.slice(savedIdx + 1);
+      const slug = tailSegs[0] || '';
+      let colId = null;
+      for (let i = tailSegs.length - 1; i >= 0; i--) {
+        if (/^\d{6,}$/.test(tailSegs[i])) {
+          colId = tailSegs[i];
+          break;
+        }
+      }
+      if (!slug) {
+        return { isSaved: true, routeType: 'overview', bucketKey: null, slug: '', colId: null, fallbackName: '' };
+      }
+      if (slug === 'all-posts' && !colId) {
+        return { isSaved: true, routeType: 'all_posts', bucketKey: 'all_posts', slug, colId: null, fallbackName: 'all_saved' };
+      }
+      const bucketKey = colId ? makeSavedBucketKey(colId) : 'all_posts';
+      const existingBucket = state.savedBuckets.get(bucketKey);
       let fallbackName = 'all_saved';
       if (colId && state.collectionNames.has(colId)) {
         fallbackName = state.collectionNames.get(colId);
+      } else if (existingBucket && existingBucket.name && !existingBucket.name.startsWith('collection_')) {
+        fallbackName = existingBucket.name;
       } else if (colId) {
-        const domTitle = readDomCollectionHeading();
-        if (domTitle) {
-          fallbackName = domTitle;
-        } else if (slug && slug !== 'all-posts' && !/^\d+$/.test(slug)) {
+        // Prefer URL slug (always synchronous with navigation) over DOM heading (which lags during React transitions)
+        if (slug && slug !== 'all-posts' && !/^\d+$/.test(slug)) {
           try {
             fallbackName = decodeURIComponent(slug).replace(/-/g, ' ').trim() || `collection_${colId}`;
           } catch (_) {
             fallbackName = slug.replace(/-/g, ' ').trim() || `collection_${colId}`;
           }
         } else {
-          fallbackName = `collection_${colId}`;
+          const domTitle = readDomCollectionHeading();
+          fallbackName = domTitle || `collection_${colId}`;
         }
       }
-      return { isSaved: true, slug, colId, fallbackName };
+      return { isSaved: true, routeType: colId ? 'collection' : 'all_posts', bucketKey, slug, colId, fallbackName };
     }
-    return { isSaved: false, slug: '', colId: null, fallbackName: '' };
+    return { isSaved: false, routeType: 'none', bucketKey: null, slug: '', colId: null, fallbackName: '' };
+  }
+
+  function getSavedItemsForSend(scopeOverride = null) {
+    const routeInfo = getSavedRouteInfo();
+    const canFilterCurrent = (routeInfo.routeType === 'collection' || routeInfo.routeType === 'all_posts') && !!routeInfo.bucketKey;
+    const scope = scopeOverride || state.savedSendScope || 'current';
+    const out = new Map();
+
+    if (scope === 'current') {
+      if (!canFilterCurrent) return out;
+      const b = state.savedBuckets.get(routeInfo.bucketKey);
+      if (!b) return out;
+      const colLabel = routeInfo.routeType === 'collection' ? (b.name || routeInfo.fallbackName) : 'all_saved';
+      for (const [code, item] of b.items.entries()) {
+        out.set(code, { ...item, collection_name: colLabel, collections: [colLabel] });
+      }
+      return out;
+    }
+
+    if (scope === 'all_cached') {
+      for (const b of state.savedBuckets.values()) {
+        for (const [code, item] of b.items.entries()) {
+          const colLabel = b.name || 'all_saved';
+          if (!out.has(code)) {
+            out.set(code, { ...item, collection_name: colLabel, collections: [colLabel] });
+          } else {
+            const ex = out.get(code);
+            if (!ex.collections.includes(colLabel)) ex.collections.push(colLabel);
+            if (ex.collection_name === 'all_saved' && colLabel !== 'all_saved') ex.collection_name = colLabel;
+          }
+        }
+      }
+    }
+    return out;
   }
 
   let lastRouteWasSaved = null;
+  let lastSavedRouteKey = '';
   function syncSavedRouteAutoEnable() {
     const info = getSavedRouteInfo();
+    const routeKey = `${info.routeType}:${info.colId || info.slug}`;
     if (info.isSaved) {
       if (lastRouteWasSaved !== true) {
         state.activeCard = 'saved';
       }
-      state.savedScope = info.colId ? 'current' : 'all';
+      if (routeKey !== lastSavedRouteKey) {
+        state.savedSendScope = 'current';
+        if (!state.running) state.savedStatusText = '';
+        lastSavedRouteKey = routeKey;
+      }
       lastRouteWasSaved = true;
     } else {
       if (lastRouteWasSaved === true) {
         state.activeCard = 'profile';
       }
       lastRouteWasSaved = false;
+      lastSavedRouteKey = '';
     }
   }
 
@@ -594,6 +744,7 @@
       state.expectedPostCount = null;
       state.idbLoadedFor = null;
       for (const b of BUCKETS) state[b].clear();
+      state.savedBuckets.clear();
       state.savedTemplates.clear();
       state.gqlTemplates = { posts: null, reels: null, tagged: null, saved: null };
       state.gqlSeenCount = 0;
@@ -815,6 +966,7 @@
       caption: extractCaption(raw),
       collection_name: bucketName === 'saved' ? (extraMeta.collectionName || 'all_saved') : '',
       collections: bucketName === 'saved' ? [extraMeta.collectionName || 'all_saved'] : [],
+      collection_ids: bucketName === 'saved' && extraMeta.collectionId ? [String(extraMeta.collectionId)] : [],
       selected: true,
       media,
     };
@@ -847,10 +999,12 @@
       parsed.collections,
       parsed.collection_name
     );
+    const mergedColIds = Array.from(new Set([...(existing.collection_ids || []), ...(parsed.collection_ids || [])].filter(Boolean)));
     const mergedCaption = parsed.caption || existing.caption || '';
     const colsChanged =
       colMerged.collection_name !== (existing.collection_name || '') ||
-      colMerged.collections.length !== (existing.collections || []).length;
+      colMerged.collections.length !== (existing.collections || []).length ||
+      mergedColIds.length !== (existing.collection_ids || []).length;
     const capChanged = mergedCaption !== (existing.caption || '');
 
     const newBetter = itemQualityScore(parsed) > itemQualityScore(existing);
@@ -862,6 +1016,7 @@
         caption: mergedCaption,
         collection_name: colMerged.collection_name,
         collections: colMerged.collections,
+        collection_ids: mergedColIds,
         taken_at: keepExactTs ? existing.taken_at : (parsed.taken_at ?? existing.taken_at),
         taken_at_source: keepExactTs ? existing.taken_at_source : (parsed.taken_at_source ?? existing.taken_at_source),
         selected: keepSelected,
@@ -885,6 +1040,59 @@
       }
       if (capChanged) {
         existing.caption = mergedCaption;
+        dirty = true;
+      }
+      if (dirty && persist) scheduleSave();
+    }
+  }
+
+  function upsertIntoSavedBucket(bKey, parsed, colId = null, colName = 'all_saved', persist = true) {
+    if (!bKey || !parsed) return;
+    const bObj = getOrCreateSavedBucket(bKey, colId, colName);
+    const map = bObj.items;
+    const existing = map.get(parsed.shortcode);
+    const itemWithCol = {
+      ...parsed,
+      collection_name: bObj.name,
+      collections: [bObj.name],
+      collection_ids: bObj.id ? [bObj.id] : [],
+    };
+    if (!existing) {
+      map.set(parsed.shortcode, itemWithCol);
+      if (persist) scheduleSave();
+      return;
+    }
+    const mergedCaption = parsed.caption || existing.caption || '';
+    const newBetter = itemQualityScore(itemWithCol) > itemQualityScore(existing);
+    if (newBetter) {
+      const keepSelected = existing.selected === false ? false : itemWithCol.selected !== false;
+      const keepExactTs = isExactTs(existing) && !isExactTs(itemWithCol);
+      map.set(parsed.shortcode, {
+        ...itemWithCol,
+        caption: mergedCaption,
+        taken_at: keepExactTs ? existing.taken_at : (itemWithCol.taken_at ?? existing.taken_at),
+        taken_at_source: keepExactTs ? existing.taken_at_source : (itemWithCol.taken_at_source ?? existing.taken_at_source),
+        selected: keepSelected,
+      });
+      if (persist) scheduleSave();
+    } else {
+      let dirty = false;
+      if (isExactTs(itemWithCol) && !isExactTs(existing)) {
+        existing.taken_at = itemWithCol.taken_at;
+        existing.taken_at_source = itemWithCol.taken_at_source;
+        dirty = true;
+      } else if (existing.taken_at === null && itemWithCol.taken_at !== null) {
+        existing.taken_at = itemWithCol.taken_at;
+        existing.taken_at_source = itemWithCol.taken_at_source;
+        dirty = true;
+      }
+      if (mergedCaption !== (existing.caption || '')) {
+        existing.caption = mergedCaption;
+        dirty = true;
+      }
+      if (existing.collection_name !== bObj.name) {
+        existing.collection_name = bObj.name;
+        existing.collections = [bObj.name];
         dirty = true;
       }
       if (dirty && persist) scheduleSave();
@@ -985,8 +1193,6 @@
       ['xdt_api__v1__clips__user__connection_v2', 'reels'],
       ['xdt_api__v1__usertags__user_id__feed_connection', 'tagged'],
       ['xdt_api__v1__usertags__user__connection', 'tagged'],
-      ['xdt_api__v1__feed__saved__posts_connection', 'saved'],
-      ['edge_saved_media', 'saved'],
     ];
     for (const [k, bucket] of keyMap) {
       const conn = root[k];
@@ -1115,14 +1321,8 @@
       if (keyLower.includes('usertags')) {
         return 'tagged';
       }
-      if (
-        keyLower.includes('saved') ||
-        keyLower.includes('collection') ||
-        fn.includes('saved') ||
-        fn.includes('collection')
-      ) {
-        return 'saved';
-      }
+      // Saved collections are handled strictly via authoritative REST endpoints (/api/v1/feed/collection/<id>/posts/)
+      // so background all-saved or overview GraphQL queries can never contaminate a specific folder.
       return null;
     }
 
@@ -1236,8 +1436,8 @@
   function isSavedRestUrl(url) {
     if (typeof url !== 'string') return false;
     return (
-      url.includes('/api/v1/feed/saved') ||
-      url.includes('/api/v1/feed/collection/') ||
+      /\/api\/v1\/feed\/saved\/posts/.test(url) ||
+      /\/api\/v1\/feed\/collection\/\d+\/posts/.test(url) ||
       url.includes('/api/v1/collections/list')
     );
   }
@@ -1265,8 +1465,10 @@
     resetIfUserChanged();
     syncSavedRouteAutoEnable();
 
-    const mCol = reqUrl.match(/\/api\/v1\/feed\/collection\/([^/?]+)/);
-    const colId = mCol ? decodeURIComponent(mCol[1]) : null;
+    const mCol = reqUrl.match(/\/api\/v1\/feed\/collection\/(\d+)\/posts/);
+    const isAllSavedUrl = /\/api\/v1\/feed\/saved\/posts/.test(reqUrl);
+    if (!mCol && !isAllSavedUrl) return;
+    const colId = mCol ? mCol[1] : null;
     const routeInfo = getSavedRouteInfo();
     if (colId && typeof data.collection_name === 'string' && data.collection_name.trim()) {
       state.collectionNames.set(colId, data.collection_name.trim());
@@ -1277,18 +1479,19 @@
           `collection_${colId}`)
       : 'all_saved';
 
+    const bKey = makeSavedBucketKey(colId);
     let added = 0;
     for (const entry of data.items || []) {
       const raw = entry?.media || entry;
       const parsed = parsePostItem(raw, 'saved', { collectionName, collectionId: colId });
       if (parsed) {
-        upsertIntoBucket('saved', parsed);
+        upsertIntoSavedBucket(bKey, parsed, colId, collectionName);
         added++;
       }
     }
 
     const fullUrl = reqUrl.startsWith('http') ? reqUrl : new URL(reqUrl, location.origin).href;
-    const tplKey = colId || '__all__';
+    const tplKey = bKey;
     const prevTpl = state.savedTemplates.get(tplKey);
     const tplObj = {
       kind: 'rest',
@@ -1351,6 +1554,7 @@
 
       let varsVerified = false;
       let hadCursor = false;
+      let varColId = null;
       if (params?.get('variables')) {
         try {
           const vars = JSON.parse(params.get('variables'));
@@ -1358,12 +1562,16 @@
             if (vars.username.toLowerCase() !== targetUser.toLowerCase()) continue;
             varsVerified = true;
           }
+          const rawColId = vars.collection_id || vars.data?.collection_id || vars.input?.collection_id || (found.bucket === 'saved' ? vars.id : null);
+          if (rawColId && /^\d+$/.test(String(rawColId))) {
+            varColId = String(rawColId);
+          }
           const qid = vars.id || vars.user_id || vars.data?.target_user_id || vars.target_user_id;
           if (qid && /^\d+$/.test(String(qid))) {
             if (state.userId && String(qid) !== state.userId && found.bucket !== 'tagged' && found.bucket !== 'saved') {
               continue;
             }
-            if (!state.userId) state.userId = String(qid);
+            if (!state.userId && found.bucket !== 'saved') state.userId = String(qid);
             varsVerified = true;
           }
           hadCursor = !!(vars.after || vars.data?.after);
@@ -1372,18 +1580,28 @@
 
       matchedAny = true;
       const { bucket, conn, key } = found;
-      if (bucket === 'saved') syncSavedRouteAutoEnable();
-      const savedRoute = bucket === 'saved' ? getSavedRouteInfo() : null;
-      const savedMeta = savedRoute
-        ? {
-            collectionId: savedRoute.colId,
-            collectionName:
-              (savedRoute.colId && state.collectionNames.get(savedRoute.colId)) ||
-              savedRoute.fallbackName ||
-              'all_saved',
-          }
-        : {};
-      // Verified profile GraphQL timeline/reels queries include valid collab posts whose primary author differs
+      let savedBucketKey = null;
+      let savedMeta = {};
+      if (bucket === 'saved') {
+        syncSavedRouteAutoEnable();
+        const savedRoute = getSavedRouteInfo();
+        const resolvedColId = varColId || (savedRoute.routeType === 'collection' ? savedRoute.colId : null);
+        if (resolvedColId) {
+          savedBucketKey = makeSavedBucketKey(resolvedColId);
+          const colName =
+            state.collectionNames.get(resolvedColId) ||
+            (savedRoute.colId === resolvedColId ? savedRoute.fallbackName : '') ||
+            `collection_${resolvedColId}`;
+          savedMeta = { collectionId: resolvedColId, collectionName: colName, bucketKey: savedBucketKey };
+        } else if (savedRoute.routeType === 'all_posts' || /all_?posts|saved_?posts/i.test(friendlyName)) {
+          savedBucketKey = 'all_posts';
+          savedMeta = { collectionId: null, collectionName: 'all_saved', bucketKey: 'all_posts' };
+        } else {
+          // On /saved/ overview page with no collection_id (e.g. cover thumbnails): do NOT pollute any folder!
+          continue;
+        }
+      }
+
       const itemMeta = { ...savedMeta, trustedTarget: varsVerified || bucket === 'saved' || bucket === 'tagged' };
       let added = 0;
       let skipped = 0;
@@ -1391,7 +1609,11 @@
         const raw = edge?.node?.media || edge?.node;
         const parsed = parsePostItem(raw, bucket, itemMeta);
         if (parsed) {
-          upsertIntoBucket(bucket, parsed);
+          if (bucket === 'saved') {
+            upsertIntoSavedBucket(savedBucketKey, parsed, savedMeta.collectionId, savedMeta.collectionName);
+          } else {
+            upsertIntoBucket(bucket, parsed);
+          }
           added++;
         } else {
           skipped++;
@@ -1400,7 +1622,7 @@
 
       if (params && docId && params.get('variables')) {
         const fullUrl = reqUrl.startsWith('http') ? reqUrl : new URL(reqUrl, location.origin).href;
-        const prevTpl = state.gqlTemplates[bucket];
+        const prevTpl = bucket === 'saved' ? state.savedTemplates.get(savedBucketKey) : state.gqlTemplates[bucket];
         const tplObj = {
           kind: 'graphql',
           url: fullUrl,
@@ -1411,6 +1633,7 @@
           friendlyName,
           docId,
           connectionKey: key,
+          bucketKey: savedBucketKey,
           collectionId: savedMeta.collectionId || null,
           collectionName: savedMeta.collectionName || '',
           sawFirstPage: !hadCursor || !!prevTpl?.sawFirstPage,
@@ -1419,7 +1642,7 @@
         };
         state.gqlTemplates[bucket] = tplObj;
         if (bucket === 'saved') {
-          state.savedTemplates.set(savedMeta.collectionId || '__all__', tplObj);
+          state.savedTemplates.set(savedBucketKey, tplObj);
         }
         console.log(
           `[IG Archiver] Captured ${bucket} template | name=${friendlyName} doc_id=${docId} key=${key} added=${added} filtered=${skipped} hasNext=${conn.page_info.has_next_page}`
@@ -1575,7 +1798,9 @@
 
   async function replaySavedRestBucket(tpl) {
     const bucketName = 'saved';
-    const shouldRestart = !!tpl.restartFromStart || !tpl.lastCursor || (!tpl.fullSweepDone && state.saved.size === 0);
+    const bKey = makeSavedBucketKey(tpl.collectionId);
+    const existingSize = state.savedBuckets.get(bKey)?.items.size || 0;
+    const shouldRestart = !!tpl.restartFromStart || !tpl.lastCursor || (!tpl.fullSweepDone && existingSize === 0);
     if (!shouldRestart && (!tpl.hasNextPage || !tpl.lastCursor)) {
       return { ok: true, skippedDone: true };
     }
@@ -1628,7 +1853,7 @@
       for (const entry of json.items || []) {
         const raw = entry?.media || entry;
         const parsed = parsePostItem(raw, 'saved', colMeta);
-        if (parsed) upsertIntoBucket('saved', parsed);
+        if (parsed) upsertIntoSavedBucket(bKey, parsed, tpl.collectionId || null, tpl.collectionName || 'all_saved');
       }
       updateUI();
 
@@ -1676,7 +1901,10 @@
     if (!tpl) return { ok: false, reason: t.missingTpl(bucketName) };
     if (tpl.kind === 'rest') return replaySavedRestBucket(tpl);
 
-    const bucketEmpty = state[bucketName].size === 0;
+    const savedBKey = bucketName === 'saved' ? (tpl.bucketKey || makeSavedBucketKey(tpl.collectionId)) : null;
+    const bucketEmpty = bucketName === 'saved'
+      ? (state.savedBuckets.get(savedBKey)?.items.size || 0) === 0
+      : state[bucketName].size === 0;
     const postsIncomplete =
       bucketName === 'posts' &&
       typeof state.expectedPostCount === 'number' &&
@@ -1755,7 +1983,13 @@
       for (const edge of connFound.conn.edges) {
         const raw = edge?.node?.media || edge?.node;
         const parsed = parsePostItem(raw, bucketName, replayMeta);
-        if (parsed) upsertIntoBucket(bucketName, parsed);
+        if (parsed) {
+          if (bucketName === 'saved') {
+            upsertIntoSavedBucket(savedBKey, parsed, tpl.collectionId || null, tpl.collectionName || 'all_saved');
+          } else {
+            upsertIntoBucket(bucketName, parsed);
+          }
+        }
       }
       updateUI();
 
@@ -1832,7 +2066,9 @@
     const todo = [];
     const seenCodes = new Set();
     for (const b of selectedBuckets) {
-      for (const [code, item] of state[b].entries()) {
+      const iterMap = b === 'saved' ? getSavedItemsForSend('current') : state[b];
+      if (!iterMap) continue;
+      for (const [code, item] of iterMap.entries()) {
         if (seenCodes.has(code)) continue;
         const needsVideo = item.media.some((m) => m.missing_url && !m.embed_unavailable);
         if (needsVideo) {
@@ -1993,35 +2229,28 @@
     }
 
     const routeInfo = getSavedRouteInfo();
-    const useCurrent = state.savedScope === 'current' && !!routeInfo.colId;
-    const targetColId = useCurrent ? routeInfo.colId : null;
-    const targetColName = useCurrent ? (routeInfo.fallbackName || `collection_${routeInfo.colId}`) : 'all_saved';
-    const tplKey = targetColId || '__all__';
+    if (routeInfo.routeType !== 'collection' && routeInfo.routeType !== 'all_posts') {
+      setStatus(getT().savedNoCol, 'warn', 'saved');
+      updateUI();
+      return;
+    }
+
+    const targetColId = routeInfo.routeType === 'collection' ? routeInfo.colId : null;
+    const targetColName = targetColId ? (routeInfo.fallbackName || `collection_${targetColId}`) : 'all_saved';
+    const tplKey = routeInfo.bucketKey || makeSavedBucketKey(targetColId);
+    state.savedSendScope = 'current';
+
+    // Always start clean for this exact folder so stale/removed/polluted items can never linger
+    state.savedBuckets.delete(tplKey);
+    const tpl = buildDirectSavedRestTemplate(targetColId, targetColName);
+    state.savedTemplates.set(tplKey, tpl);
+    state.gqlTemplates.saved = tpl;
 
     state.running = true;
     state.stopFlag = false;
     updateUI();
 
-    let tpl = state.savedTemplates.get(tplKey);
-    if (!tpl) {
-      tpl = buildDirectSavedRestTemplate(targetColId, targetColName);
-      state.savedTemplates.set(tplKey, tpl);
-    }
-    state.gqlTemplates.saved = tpl;
-
-    let res;
-    if (tpl.kind === 'rest') {
-      res = await replaySavedRestBucket(tpl);
-    } else {
-      res = await replayGraphQLBucket('saved');
-    }
-
-    if (!res.ok && !res.tripped && !state.stopFlag && tpl.kind !== 'rest') {
-      const restTpl = buildDirectSavedRestTemplate(targetColId, targetColName);
-      state.savedTemplates.set(tplKey, restTpl);
-      state.gqlTemplates.saved = restTpl;
-      res = await replaySavedRestBucket(restTpl);
-    }
+    const res = await replaySavedRestBucket(tpl);
 
     let extraMsg = '';
     if (res.ok && !res.tripped && state.opts.hydrate && !state.stopFlag) {
@@ -2033,15 +2262,16 @@
 
     state.running = false;
     const t = getT();
+    const curItems = getSavedItemsForSend('current');
     if (state.stopFlag) {
       setStatus(t.stopped, 'warn', 'saved');
     } else if (!res.ok) {
       setStatus(`saved: ${res.reason}`, res.tripped ? 'warn' : 'error', 'saved');
-    } else if (state.saved.size === 0) {
+    } else if (curItems.size === 0) {
       setStatus(t.savedEmpty, 'warn', 'saved');
     } else {
       const label = tpl.collectionName || targetColName;
-      setStatus(t.savedDone(label, state.saved.size) + extraMsg, 'success', 'saved');
+      setStatus(t.savedDone(label, curItems.size) + extraMsg, 'success', 'saved');
     }
     updateUI();
   }
@@ -2050,14 +2280,14 @@
     const merged = new Map();
     const mapPairs = [];
     if (mode === 'saved') {
-      mapPairs.push(['saved', state.saved]);
+      mapPairs.push(['saved', getSavedItemsForSend()]);
     } else if (mode === 'profile') {
       if (state.opts.posts) mapPairs.push(['post', state.posts]);
       if (state.opts.reels) mapPairs.push(['reel', state.reels]);
       if (state.opts.tagged) mapPairs.push(['tagged', state.tagged]);
       mapPairs.push(['story', state.stories]);
     } else {
-      mapPairs.push(['post', state.posts], ['reel', state.reels], ['tagged', state.tagged], ['saved', state.saved], ['story', state.stories]);
+      mapPairs.push(['post', state.posts], ['reel', state.reels], ['tagged', state.tagged], ['story', state.stories]);
     }
 
     for (const [src, bucket] of mapPairs) {
@@ -2090,6 +2320,7 @@
   }
 
   function buildManifestPayload(cardMode = null) {
+    syncSavedRouteAutoEnable();
     const mode = cardMode || state.activeCard;
     const username = state.username || getUsernameFromPath() || 'instagram_user';
     const merged = mergeBuckets(mode === 'saved' ? 'saved' : 'profile');
@@ -2110,7 +2341,7 @@
         posts: mode === 'profile' && state.opts.posts ? state.posts.size : 0,
         reels: mode === 'profile' && state.opts.reels ? state.reels.size : 0,
         tagged: mode === 'profile' && state.opts.tagged ? state.tagged.size : 0,
-        saved: mode === 'saved' ? state.saved.size : 0,
+        saved: mode === 'saved' ? postsArr.length : 0,
         stories: mode === 'profile' ? state.stories.size : 0,
         unique_total: postsArr.length,
         missing_video_urls: missingVideos,
@@ -2155,6 +2386,11 @@
       setStatus(t.nothingToSend, 'warn', mode);
       updateUI();
       return;
+    }
+    if (mode === 'saved') {
+      const rInfo = getSavedRouteInfo();
+      const cols = Array.from(new Set(postsArr.map((p) => p.collection_name).filter(Boolean)));
+      console.log(`[IG Archiver] Sending saved manifest | route=${rInfo.bucketKey || 'overview'} scope=${state.savedSendScope} posts=${postsArr.length} cols=[${cols.join(', ')}]`);
     }
     setStatus(t.sendingHub, 'info', mode);
     updateUI();
@@ -2476,14 +2712,14 @@
     scopeCurBtn = document.createElement('button');
     scopeCurBtn.style.cssText = 'flex:1.3;padding:5px 7px;border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
     scopeCurBtn.onclick = () => {
-      state.savedScope = 'current';
+      state.savedSendScope = 'current';
       updateUI();
     };
 
     scopeAllBtn = document.createElement('button');
     scopeAllBtn.style.cssText = 'flex:0.85;padding:5px 7px;border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;';
     scopeAllBtn.onclick = () => {
-      state.savedScope = 'all';
+      state.savedSendScope = 'all_cached';
       updateUI();
     };
     scopeRow.append(scopeCurBtn, scopeAllBtn);
@@ -2571,21 +2807,36 @@
     clearBtn.onclick = async () => {
       state.stopFlag = true;
       if (state.activeCard === 'saved') {
-        state.saved.clear();
-        for (const tpl of state.savedTemplates.values()) {
-          tpl.lastCursor = null;
-          tpl.hasNextPage = true;
-          tpl.restartFromStart = true;
-          tpl.fullSweepDone = false;
+        const rInfo = getSavedRouteInfo();
+        if ((rInfo.routeType === 'collection' || rInfo.routeType === 'all_posts') && rInfo.bucketKey) {
+          const bName = state.savedBuckets.get(rInfo.bucketKey)?.name || rInfo.fallbackName || 'all_saved';
+          state.savedBuckets.delete(rInfo.bucketKey);
+          const tpl = state.savedTemplates.get(rInfo.bucketKey);
+          if (tpl) {
+            tpl.lastCursor = null;
+            tpl.hasNextPage = true;
+            tpl.restartFromStart = true;
+            tpl.fullSweepDone = false;
+          }
+          scheduleSave();
+          setStatus(getT().savedClearedCol(bName), 'info', 'saved');
+        } else {
+          state.savedBuckets.clear();
+          for (const tpl of state.savedTemplates.values()) {
+            tpl.lastCursor = null;
+            tpl.hasNextPage = true;
+            tpl.restartFromStart = true;
+            tpl.fullSweepDone = false;
+          }
+          if (state.gqlTemplates.saved) {
+            state.gqlTemplates.saved.lastCursor = null;
+            state.gqlTemplates.saved.hasNextPage = true;
+            state.gqlTemplates.saved.restartFromStart = true;
+            state.gqlTemplates.saved.fullSweepDone = false;
+          }
+          scheduleSave();
+          setStatus(getT().savedCleared, 'info', 'saved');
         }
-        if (state.gqlTemplates.saved) {
-          state.gqlTemplates.saved.lastCursor = null;
-          state.gqlTemplates.saved.hasNextPage = true;
-          state.gqlTemplates.saved.restartFromStart = true;
-          state.gqlTemplates.saved.fullSweepDone = false;
-        }
-        scheduleSave();
-        setStatus(getT().savedCleared, 'info', 'saved');
       } else {
         for (const b of ['posts', 'reels', 'tagged', 'stories']) state[b].clear();
         for (const k of ['posts', 'reels', 'tagged']) {
@@ -2597,7 +2848,7 @@
             tpl.fullSweepDone = false;
           }
         }
-        if (state.saved.size === 0 && state.username) {
+        if (getTotalCachedSavedCount() === 0 && state.username) {
           await idbDelete(state.username);
         } else {
           scheduleSave();
@@ -2630,7 +2881,8 @@
     }
     if (tabProfileBtn && tabSavedBtn) {
       tabProfileBtn.textContent = t.tabCardProfile;
-      tabSavedBtn.textContent = state.saved.size > 0 ? `${t.tabCardSaved} (${state.saved.size})` : t.tabCardSaved;
+      const totalSavedCnt = getTotalCachedSavedCount();
+      tabSavedBtn.textContent = totalSavedCnt > 0 ? `${t.tabCardSaved} (${totalSavedCnt})` : t.tabCardSaved;
       tabProfileBtn.style.background = !isSavedCard ? '#2563eb' : 'transparent';
       tabProfileBtn.style.color = !isSavedCard ? '#fff' : '#94a3b8';
       tabSavedBtn.style.background = isSavedCard ? '#7c3aed' : 'transparent';
@@ -2643,45 +2895,61 @@
 
     titleEl.textContent = `@${user}`;
     if (isSavedCard) {
+      const routeInfo = getSavedRouteInfo();
+      const inFolder = routeInfo.routeType === 'collection';
+      const inAllPosts = routeInfo.routeType === 'all_posts';
+      const canFetchHere = inFolder || inAllPosts;
+
+      const curFolderItems = canFetchHere ? getSavedItemsForSend('current') : new Map();
       const mergedSaved = mergeBuckets('saved');
       let savedMedia = 0;
-      const cols = new Set();
-      for (const p of mergedSaved.values()) {
-        savedMedia += p.media.length;
-        for (const c of p.collections || []) if (c) cols.add(c);
-        if (p.collection_name) cols.add(p.collection_name);
-      }
+      for (const p of mergedSaved.values()) savedMedia += p.media.length;
+
+      const totalSavedAll = getTotalCachedSavedCount();
+      const nonEmptyColCount = getNonEmptySavedBucketCount();
+
       summaryPillEl.textContent = t.savedSummaryPill(mergedSaved.size, savedMedia);
       summaryPillEl.style.background = 'rgba(124,58,237,0.22)';
       summaryPillEl.style.borderColor = 'rgba(139,92,246,0.5)';
       summaryPillEl.style.color = '#ddd6fe';
 
-      const routeInfo = getSavedRouteInfo();
-      const hasCol = !!routeInfo.colId;
-      if (!hasCol && state.savedScope === 'current') state.savedScope = 'all';
-
-      const savedPills = [`${t.statSaved} ${state.saved.size}`];
-      if (cols.size > 0) savedPills.push(t.savedColsPill(cols.size));
-      if (hasCol) savedPills.push(`📁 ${routeInfo.fallbackName}`);
+      const savedPills = [];
+      if (inFolder) {
+        savedPills.push(`📁 ${routeInfo.fallbackName} (${curFolderItems.size})`);
+      } else if (inAllPosts) {
+        savedPills.push(t.savedBadgeAllPosts + (curFolderItems.size > 0 ? ` (${curFolderItems.size})` : ''));
+      } else {
+        savedPills.push(t.savedBadgeOverview);
+      }
+      if (totalSavedAll > curFolderItems.size) {
+        savedPills.push(t.savedColsPill(nonEmptyColCount || 1) + ` · ${totalSavedAll}`);
+      }
       savedMetaEl.innerHTML = savedPills
         .map((txt) => `<span style="background:#1f1c2e;border:1px solid #3c3258;padding:2px 7px;border-radius:6px;">${txt}</span>`)
         .join('');
 
+      const showScopeToggle = canFetchHere && nonEmptyColCount > 1 && totalSavedAll > curFolderItems.size;
       if (scopeCurBtn && scopeAllBtn) {
-        scopeCurBtn.style.display = hasCol ? 'block' : 'none';
-        if (hasCol) {
-          scopeCurBtn.textContent = t.savedScopeCurrent(routeInfo.fallbackName);
-          scopeCurBtn.title = routeInfo.fallbackName;
-          const curOn = state.savedScope === 'current';
+        if (showScopeToggle) {
+          const curName = inFolder ? routeInfo.fallbackName : 'All Posts';
+          scopeCurBtn.style.display = 'block';
+          scopeAllBtn.style.display = 'block';
+          scopeCurBtn.textContent = t.savedScopeCurrent(curName, curFolderItems.size);
+          scopeCurBtn.title = curName;
+          const curOn = state.savedSendScope === 'current';
           scopeCurBtn.style.background = curOn ? 'rgba(124,58,237,0.28)' : '#1a1e28';
           scopeCurBtn.style.border = `1px solid ${curOn ? '#8b5cf6' : '#2e3545'}`;
           scopeCurBtn.style.color = curOn ? '#f3e8ff' : '#94a3b8';
+
+          scopeAllBtn.textContent = t.savedScopeAllCached(totalSavedAll);
+          const allOn = state.savedSendScope === 'all_cached';
+          scopeAllBtn.style.background = allOn ? 'rgba(124,58,237,0.28)' : '#1a1e28';
+          scopeAllBtn.style.border = `1px solid ${allOn ? '#8b5cf6' : '#2e3545'}`;
+          scopeAllBtn.style.color = allOn ? '#f3e8ff' : '#94a3b8';
+        } else {
+          scopeCurBtn.style.display = 'none';
+          scopeAllBtn.style.display = 'none';
         }
-        scopeAllBtn.textContent = t.savedScopeAll;
-        const allOn = !hasCol || state.savedScope === 'all';
-        scopeAllBtn.style.background = allOn ? 'rgba(124,58,237,0.28)' : '#1a1e28';
-        scopeAllBtn.style.border = `1px solid ${allOn ? '#8b5cf6' : '#2e3545'}`;
-        scopeAllBtn.style.color = allOn ? '#f3e8ff' : '#94a3b8';
       }
     } else {
       const mergedProfile = mergeBuckets('profile');
@@ -2746,10 +3014,16 @@
         applyStatusStyle(statusEl, state.savedStatusTone || 'info');
       } else {
         const routeInfo = getSavedRouteInfo();
-        statusEl.textContent = routeInfo.colId && state.savedScope === 'current'
-          ? t.savedReadyCol(routeInfo.fallbackName)
-          : t.savedReadyAll;
-        applyStatusStyle(statusEl, 'info');
+        if (routeInfo.routeType === 'collection') {
+          statusEl.textContent = t.savedReadyCol(routeInfo.fallbackName);
+          applyStatusStyle(statusEl, 'info');
+        } else if (routeInfo.routeType === 'all_posts') {
+          statusEl.textContent = t.savedReadyAllPosts;
+          applyStatusStyle(statusEl, 'info');
+        } else {
+          statusEl.textContent = t.savedNeedOpenFolder;
+          applyStatusStyle(statusEl, 'warn');
+        }
       }
     } else {
       const hasProfileTpl = !!(state.gqlTemplates.posts || state.gqlTemplates.reels || state.gqlTemplates.tagged);
@@ -2780,6 +3054,13 @@
     };
     styleFetchBtn(runBtn, t.btnFetchProfile);
     styleFetchBtn(savedRunBtn, t.btnFetchSaved);
+    if (savedRunBtn && !state.running && remSec === 0) {
+      const rInfo = getSavedRouteInfo();
+      const canFetchSaved = rInfo.routeType === 'collection' || rInfo.routeType === 'all_posts';
+      savedRunBtn.disabled = !canFetchSaved;
+      savedRunBtn.style.opacity = canFetchSaved ? '1' : '0.45';
+      savedRunBtn.style.cursor = canFetchSaved ? 'pointer' : 'not-allowed';
+    }
 
     // Show transparent count-gap explanation if Posts finished (hasNextPage=false) with fewer items than profile header
     if (gapNoticeWrap && gapNoticeBtn && gapNoticeBody) {
@@ -2792,14 +3073,26 @@
       const diff = typeof exp === 'number' && exp > 0 ? exp - gotOwn : 0;
 
       if (postsFinished && diff > 0) {
+        const rTpl = state.gqlTemplates.reels;
+        const reelsUnfetched = !rTpl || (rTpl.hasNextPage && !rTpl.fullSweepDone);
         gapNoticeWrap.style.display = 'flex';
+        if (reelsUnfetched) {
+          gapNoticeWrap.style.background = 'rgba(245,158,11,0.12)';
+          gapNoticeWrap.style.borderColor = 'rgba(245,158,11,0.38)';
+          gapNoticeBtn.style.color = '#fcd34d';
+          gapNoticeBody.style.borderTopColor = 'rgba(245,158,11,0.22)';
+        } else {
+          gapNoticeWrap.style.background = 'rgba(148,163,184,0.12)';
+          gapNoticeWrap.style.borderColor = 'rgba(148,163,184,0.32)';
+          gapNoticeBtn.style.color = '#cbd5e1';
+          gapNoticeBody.style.borderTopColor = 'rgba(148,163,184,0.2)';
+        }
         gapNoticeBtn.textContent = state.gapNoticeOpen
           ? t.gapTitleOpen(gotOwn, exp, diff)
           : t.gapTitle(gotOwn, exp, diff);
         gapNoticeBody.style.display = state.gapNoticeOpen ? 'block' : 'none';
         if (state.gapNoticeOpen) {
           const lines = [];
-          const reelsUnfetched = !state.gqlTemplates.reels || state.gqlTemplates.reels.hasNextPage;
           if (reelsUnfetched) lines.push(t.gapReasonReels);
           lines.push(t.gapReasonIg);
           lines.push(t.gapReasonFooter);

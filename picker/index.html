@@ -199,7 +199,48 @@
     }
     .job-chip.done { color: #86efac; }
     .job-chip.stopped { color: #fcd34d; }
+    .job-chip.partial { border-color: rgba(245, 158, 11, 0.7); color: #fcd34d; }
     .job-chip.error { color: #fca5a5; }
+    #staleServerBanner {
+      display: none;
+      margin: 12px 16px 0;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: rgba(220, 38, 38, 0.18);
+      border: 1px solid rgba(248, 113, 113, 0.6);
+      color: #fecaca;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    #staleServerBanner.visible { display: block; }
+    #jobSummaryRow {
+      display: none;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: #0e121b;
+      border: 1px solid var(--border);
+    }
+    #jobSummaryRow.visible { display: flex; }
+    .sum-pill { padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+    .sum-pill.ok { background: rgba(22,163,74,0.2); color: #86efac; }
+    .sum-pill.skip { background: rgba(148,163,184,0.18); color: #cbd5e1; }
+    .sum-pill.err { background: rgba(220,38,38,0.22); color: #fca5a5; }
+    .sum-pill.run { background: rgba(59,130,246,0.22); color: #93c5fd; }
+    #jobDiagBox {
+      display: none;
+      padding: 9px 12px;
+      border-radius: 8px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    #jobDiagBox.visible { display: block; }
     .jobs-actions {
       display: flex;
       align-items: center;
@@ -571,16 +612,21 @@
     </div>
   </header>
 
+  <div id="staleServerBanner"></div>
+
   <section id="jobsSection">
     <div class="jobs-header">
       <span class="jobs-title" id="jobsTitle"></span>
       <div class="jobs-chips" id="jobsChips"></div>
       <div class="jobs-actions">
+        <button id="jobRetryBtn" class="primary" style="display:none;padding:4px 10px;font-size:12px" type="button"></button>
         <button id="jobStopBtn" class="danger" style="display:none;padding:4px 10px;font-size:12px" type="button"></button>
         <button id="jobOpenFolderBtn" style="display:none;padding:4px 10px;font-size:12px" type="button"></button>
         <button id="jobToggleLogBtn" class="ghost" style="padding:4px 8px;font-size:12px" type="button"></button>
       </div>
     </div>
+    <div id="jobSummaryRow"></div>
+    <div id="jobDiagBox"></div>
     <pre id="jobsLogBox"></pre>
   </section>
 
@@ -616,6 +662,12 @@
         <input type="checkbox" id="optDryRun" />
         <span id="lblDryRun"></span>
         <span class="tip" id="tipDryRun">?</span>
+      </label>
+
+      <label class="opt-item">
+        <input type="checkbox" id="optForce" />
+        <span id="lblForce"></span>
+        <span class="tip" id="tipForce">?</span>
       </label>
 
       <label class="opt-item">
@@ -743,6 +795,24 @@
         jobBadgeStopped: '已停',
         jobBadgeErr: '出错',
         recentPushesTitle: '切换最近推送的清单',
+        staleServerMsg: (v) => `⚠️ 检测到本地总控台服务仍是旧版 (${v || '旧版'})：请关闭黑色终端窗口，用最新 serve.py 覆盖后重新双击 start.bat 启动！`,
+        lblForce: '强制覆盖重下',
+        tipForce: '即使本地文件夹里已有同名文件也重新下载覆盖。',
+        jobRetryFailed: '🔄 重试失败项',
+        jobRetryAll: '🔄 重新下载',
+        jobBadgePartial: '部分失败',
+        sumRunning: '⏳ 正在后台下载（日志实时更新中）...',
+        sumDownloaded: (n) => `新下载 ${n}`,
+        sumSkipped: (n) => `本地已有跳过 ${n}`,
+        sumFailed: (n) => `失败 ${n}`,
+        sumRemaining: (n) => `未跑剩余 ${n}`,
+        diagAllSkipped: '💡 所有选中文件均已存在于本地文件夹，因此自动跳过。若想重新下载，可在「⚙ 高级设置」中勾选「强制覆盖重下」。',
+        diagExpired: '💡 部分图片/直链已过期（HTTP 403/410）：请回到 Instagram 页面重新点一次「2. 发送到总控台」获取新链接，再点下载（已下文件会自动跳过）。',
+        diag429: '💡 触发了 Instagram 限流（HTTP 429）：请稍等 3–5 分钟后点击上方「🔄 重试失败项」，或在高级设置中将「视频分批上限」设为 10。',
+        diagLogin: '💡 被登录墙或私密权限拦截：请在「⚙ 高级设置」中选择「浏览器登录态 (Cookies)」（Windows 选 Chrome 需先关闭浏览器，推荐 Firefox），然后点「🔄 重试失败项」。',
+        diagNoYtdlp: '💡 未检测到 yt-dlp：请在终端运行 pip install -U yt-dlp，重启 start.bat 后点「🔄 重试失败项」。',
+        diagFfmpeg: '💡 ffmpeg 合并音视频失败：请确认已安装 ffmpeg 且在系统 PATH 中。',
+        diagGeneric: '💡 部分视频或媒体下载失败：可先展开下方日志查看具体报错，然后点击「🔄 重试失败项」。',
         dropTitleHub: '在 Instagram 面板点「2. 发送到总控台」，或将 <code>*_manifest.json</code> 拖到这里',
         dropSubHub: '已连接本地总控台：勾选后直接点下载，无需打开命令行。',
         dropTitleOffline: '将 <code>*_manifest.json</code> 拖到这里，或点击上方「导入 JSON」',
@@ -837,6 +907,24 @@
         jobBadgeStopped: 'Stopped',
         jobBadgeErr: 'Error',
         recentPushesTitle: 'Switch between recently pushed manifests',
+        staleServerMsg: (v) => `⚠️ Outdated local serve.py detected (${v || 'old'}): close the terminal window, replace downloader/serve.py, and relaunch start.bat!`,
+        lblForce: 'Force Re-download',
+        tipForce: 'Download and overwrite even if matching files already exist on disk.',
+        jobRetryFailed: '🔄 Retry Failed',
+        jobRetryAll: '🔄 Retry Job',
+        jobBadgePartial: 'Partial',
+        sumRunning: '⏳ Downloading in background (live log below)...',
+        sumDownloaded: (n) => `Downloaded ${n}`,
+        sumSkipped: (n) => `Skipped (on disk) ${n}`,
+        sumFailed: (n) => `Failed ${n}`,
+        sumRemaining: (n) => `Remaining ${n}`,
+        diagAllSkipped: '💡 All selected files already exist on disk, so they were skipped. Enable "Force Re-download" under Advanced if you want to overwrite them.',
+        diagExpired: '💡 Some CDN URLs expired (HTTP 403/410): click "2. Send to Hub" on Instagram again to refresh links, then re-run (existing files are skipped).',
+        diag429: '💡 Hit Instagram rate limit (HTTP 429): wait 3–5 minutes and click "🔄 Retry Failed", or set "Video batch cap" to 10 in Advanced.',
+        diagLogin: '💡 Blocked by login wall / private media: choose Browser Cookies in Advanced (close Chrome on Windows first, or use Firefox) and click "🔄 Retry Failed".',
+        diagNoYtdlp: '💡 yt-dlp not found: run "pip install -U yt-dlp", restart start.bat, then click "🔄 Retry Failed".',
+        diagFfmpeg: '💡 ffmpeg merge error: verify ffmpeg is installed and on PATH.',
+        diagGeneric: '💡 Some items failed: check the log below for details and click "🔄 Retry Failed".',
         dropTitleHub: 'Click "2. Send to Hub" on Instagram, or drop <code>*_manifest.json</code> here',
         dropSubHub: 'Connected to Local Control Hub: pick items and download directly — no terminal needed.',
         dropTitleOffline: 'Drop <code>*_manifest.json</code> here, or click "Import JSON" above',
@@ -1031,6 +1119,8 @@
 
       $('#lblDryRun').textContent = t.lblDryRun;
       $('#tipDryRun').title = t.tipDryRun;
+      $('#lblForce').textContent = t.lblForce;
+      $('#tipForce').title = t.tipForce;
       $('#lblOnly').textContent = t.lblOnly;
       const onlyOpts = $('#optOnly').options;
       onlyOpts[0].textContent = t.onlyAll;
@@ -1541,6 +1631,26 @@
       return state.jobs.find((j) => j.job_id === state.activeJobId) || null;
     }
 
+    function buildJobDiagnostics(job) {
+      const t = getT();
+      if (!job || job.status === 'running') return [];
+      const sum = job.summary || null;
+      const tips = [];
+      const tags = new Set((sum && sum.error_tags) || []);
+      if (tags.has('url_expired')) tips.push(t.diagExpired);
+      if (tags.has('rate_limit_429')) tips.push(t.diag429);
+      if (tags.has('login_wall')) tips.push(t.diagLogin);
+      if (tags.has('no_ytdlp')) tips.push(t.diagNoYtdlp);
+      if (tags.has('ffmpeg_error')) tips.push(t.diagFfmpeg);
+      if (tips.length === 0 && (job.status === 'error' || job.status === 'partial' || (sum && sum.failed > 0))) {
+        tips.push(t.diagGeneric);
+      }
+      if (sum && !sum.dry_run && sum.downloaded === 0 && sum.skipped > 0 && sum.failed === 0) {
+        tips.push(t.diagAllSkipped);
+      }
+      return tips;
+    }
+
     function renderJobsBar() {
       const t = getT();
       if (!state.hubMode || state.jobs.length === 0) {
@@ -1556,18 +1666,57 @@
         chip.type = 'button';
         const isAct = j.job_id === state.activeJobId;
         chip.className = `job-chip ${j.status}${isAct ? ' active' : ''}`;
-        const icon = j.status === 'running' ? '⏳' : j.status === 'done' ? '✓' : j.status === 'stopped' ? '⏹' : '✗';
-        const stTxt = j.status === 'running' ? t.jobBadgeRunning : j.status === 'done' ? t.jobBadgeDone : j.status === 'stopped' ? t.jobBadgeStopped : t.jobBadgeErr;
+        const icon = j.status === 'running' ? '⏳' : j.status === 'done' ? '✓' : j.status === 'partial' ? '⚠' : j.status === 'stopped' ? '⏹' : '✗';
+        const stTxt = j.status === 'running' ? t.jobBadgeRunning : j.status === 'done' ? t.jobBadgeDone : j.status === 'partial' ? t.jobBadgePartial : j.status === 'stopped' ? t.jobBadgeStopped : t.jobBadgeErr;
         chip.textContent = `${icon} ${j.label} (${stTxt})`;
         chip.onclick = () => selectJob(j.job_id, true);
         chipsWrap.appendChild(chip);
       }
 
       const active = getActiveJobMeta();
+      const canRetry = !!active && active.status !== 'running' && (active.can_retry || active.status === 'partial' || active.status === 'error' || active.status === 'stopped');
+      $('#jobRetryBtn').style.display = canRetry ? 'inline-block' : 'none';
+      if (canRetry) {
+        const hasFailCodes = (active.summary?.failed_codes || []).length > 0;
+        $('#jobRetryBtn').textContent = hasFailCodes ? t.jobRetryFailed : t.jobRetryAll;
+      }
       $('#jobStopBtn').style.display = active && active.status === 'running' ? 'inline-block' : 'none';
       $('#jobOpenFolderBtn').style.display = active && active.username ? 'inline-block' : 'none';
       $('#jobToggleLogBtn').textContent = state.showJobLog ? t.jobHideLog : t.jobShowLog;
       jobsLogBox.classList.toggle('visible', !!active && state.showJobLog);
+
+      // Summary row
+      const sumRow = $('#jobSummaryRow');
+      if (active) {
+        const pills = [];
+        if (active.status === 'running') {
+          pills.push(`<span class="sum-pill run">${t.sumRunning}</span>`);
+        } else if (active.summary) {
+          const s = active.summary;
+          pills.push(`<span class="sum-pill ok">${t.sumDownloaded(s.downloaded || 0)}</span>`);
+          if (s.skipped > 0) pills.push(`<span class="sum-pill skip">${t.sumSkipped(s.skipped)}</span>`);
+          if (s.failed > 0) pills.push(`<span class="sum-pill err">${t.sumFailed(s.failed)}</span>`);
+          if (s.remaining > 0) pills.push(`<span class="sum-pill err">${t.sumRemaining(s.remaining)}</span>`);
+        }
+        if (pills.length > 0) {
+          sumRow.innerHTML = pills.join('');
+          sumRow.classList.add('visible');
+        } else {
+          sumRow.classList.remove('visible');
+        }
+      } else {
+        sumRow.classList.remove('visible');
+      }
+
+      // Actionable diagnostics box
+      const diagBox = $('#jobDiagBox');
+      const tips = buildJobDiagnostics(active);
+      if (tips.length > 0) {
+        diagBox.innerHTML = tips.map((x) => `<div>${x}</div>`).join('');
+        diagBox.classList.add('visible');
+      } else {
+        diagBox.classList.remove('visible');
+      }
     }
 
     function selectJob(jobId, openLog = true) {
@@ -1625,7 +1774,15 @@
         if (!data.ok) return;
         state.hubMode = true;
         state.env = data.env;
+        state.hubVersion = String(data.hub_version || '');
         $('#refreshHubBtn').style.display = 'inline-block';
+        const staleBanner = $('#staleServerBanner');
+        if (state.hubVersion !== '2.7') {
+          staleBanner.textContent = getT().staleServerMsg(state.hubVersion);
+          staleBanner.classList.add('visible');
+        } else {
+          staleBanner.classList.remove('visible');
+        }
         applyStaticLang();
 
         // Always reconnect to any running/recent background downloads first!
@@ -1651,6 +1808,7 @@
         split_folders: $('#optSplit').checked,
         save_captions: $('#optSaveCaptions').checked,
         dry_run: $('#optDryRun').checked,
+        force: $('#optForce').checked,
         reel_batch: parseInt($('#optReelBatch').value, 10) || 0,
         cookies_from_browser: $('#optCookies').value,
         lang: state.lang,
@@ -1670,10 +1828,25 @@
         });
         const data = await resp.json();
         if (!data.ok) throw new Error(data.error || 'Failed to start job');
-        $('#jobStatus').textContent = t.jobStartedBg(data.label || `@${data.username}`);
+        const jobLabel = data.label || `@${data.username || state.manifest.username || 'instagram'}`;
+        $('#jobStatus').textContent = t.jobStartedBg(jobLabel);
         $('#jobStatus').style.color = '#93c5fd';
-        await syncJobsFromServer(false);
+        // Immediately insert job locally so log box is ALWAYS visible even if /api/jobs lags or old server runs
+        if (!state.jobs.some((j) => j.job_id === data.job_id)) {
+          state.jobs.unshift({
+            job_id: data.job_id,
+            username: data.username || state.manifest.username || '',
+            label: jobLabel,
+            status: 'running',
+            exit_code: null,
+            summary: null,
+            can_retry: false,
+            created_at: Date.now() / 1000,
+          });
+        }
         selectJob(data.job_id, true);
+        jobsSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        syncJobsFromServer(false);
       } catch (err) {
         $('#jobStatus').textContent = String(err.message || err);
         $('#jobStatus').style.color = '#f87171';
@@ -1698,26 +1871,37 @@
           state.logOffset = data.next_offset;
         }
         const meta = state.jobs.find((j) => j.job_id === targetId);
-        if (meta && data.status && meta.status !== data.status) {
-          meta.status = data.status;
+        if (meta) {
+          const changed =
+            (data.status && meta.status !== data.status) ||
+            (data.summary && !meta.summary) ||
+            (typeof data.can_retry === 'boolean' && meta.can_retry !== data.can_retry);
+          if (data.status) meta.status = data.status;
           meta.exit_code = data.exit_code;
-          renderJobsBar();
+          if (data.summary) meta.summary = data.summary;
+          if (typeof data.can_retry === 'boolean') meta.can_retry = data.can_retry;
+          if (changed) renderJobsBar();
         }
         if (data.status === 'running') {
           state.pollTimer = setTimeout(pollActiveJob, 400);
           return;
         }
         const t = getT();
+        const lblPrefix = data.label ? `${data.label} · ` : '';
         if (data.status === 'done') {
-          $('#jobStatus').textContent = `${data.label || ''} · ${t.jobDone}`;
+          $('#jobStatus').textContent = `${lblPrefix}${t.jobDone}`;
           $('#jobStatus').style.color = '#4ade80';
+        } else if (data.status === 'partial') {
+          $('#jobStatus').textContent = `${lblPrefix}${t.jobBadgePartial}`;
+          $('#jobStatus').style.color = '#fbbf24';
         } else if (data.status === 'stopped') {
-          $('#jobStatus').textContent = `${data.label || ''} · ${t.jobStopped}`;
+          $('#jobStatus').textContent = `${lblPrefix}${t.jobStopped}`;
           $('#jobStatus').style.color = '#fbbf24';
         } else {
-          $('#jobStatus').textContent = `${data.label || ''} · ${t.jobErr(data.exit_code)}`;
+          $('#jobStatus').textContent = `${lblPrefix}${t.jobErr(data.exit_code)}`;
           $('#jobStatus').style.color = '#f87171';
         }
+        renderJobsBar();
         syncJobsFromServer(false);
         updateStats();
       } catch (_) {
@@ -1731,6 +1915,42 @@
       if (!state.activeJobId) return;
       await fetch(`/api/job/${encodeURIComponent(state.activeJobId)}/stop`, { method: 'POST' }).catch(() => {});
       syncJobsFromServer(false);
+    }
+
+    async function retryActiveJob() {
+      if (!state.activeJobId) return;
+      const t = getT();
+      try {
+        const resp = await fetch(`/api/job/${encodeURIComponent(state.activeJobId)}/retry`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            options: {
+              cookies_from_browser: $('#optCookies').value,
+              force: $('#optForce').checked,
+              reel_batch: parseInt($('#optReelBatch').value, 10) || 0,
+              lang: state.lang,
+            },
+          }),
+        });
+        const data = await resp.json();
+        if (!data.ok) throw new Error(data.error || 'Retry failed');
+        state.jobs.unshift({
+          job_id: data.job_id,
+          username: data.username || '',
+          label: data.label || 'Retry',
+          status: 'running',
+          exit_code: null,
+          summary: null,
+          can_retry: false,
+          created_at: Date.now() / 1000,
+        });
+        selectJob(data.job_id, true);
+        syncJobsFromServer(false);
+      } catch (err) {
+        $('#jobStatus').textContent = String(err.message || err);
+        $('#jobStatus').style.color = '#f87171';
+      }
     }
 
     async function openFolderFor(username) {
@@ -1756,6 +1976,7 @@
     $('#exportBtn').onclick = exportSelected;
     $('#startDlBtn').onclick = startDownload;
     $('#openFolderBtn').onclick = () => openFolderFor(state.manifest?.username);
+    $('#jobRetryBtn').onclick = retryActiveJob;
     $('#jobStopBtn').onclick = stopActiveJob;
     $('#jobOpenFolderBtn').onclick = () => openFolderFor(getActiveJobMeta()?.username);
     $('#jobToggleLogBtn').onclick = () => {

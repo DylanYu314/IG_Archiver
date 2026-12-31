@@ -3,20 +3,14 @@ r"""Unified local downloader for Instagram Profile Manifest Archiver (schema v1/
 
 Features:
 - Concurrent CDN downloads with Content-Type extension detection & Retry-After backoff
-- Automatic skip for existing instaloader / dl.py / yt-dlp (*_{shortcode}.mp4) files
+- Disk-truth deduplication: if you delete a local file/folder, re-downloading restores it cleanly
+  (per-folder .ytdlp_index.json + auto-pruned .ytdlp_archive.txt; no stale global archive lockouts)
 - Optional --prefer-ytdlp-video to upgrade 720p Embed video URLs to 1080p DASH via yt-dlp + ffmpeg
-- Optional --dry-run to inspect counts, skipped items, and expiring CDN URLs (oe param)
-- Circuit-breaker stop on HTTP 429 / login walls during yt-dlp runs (resumable via archive file)
+- Optional --save-captions to export captions.md with local relative media links
+- Optional --force to re-download even if files already exist locally
+- Optional --only-codes CODE1,CODE2 for targeted retry of failed items
+- Structured [HUB_SUMMARY] output for Local Control Hub progress bars, retry, and diagnostics
 - Bilingual CLI output: --lang zh / --lang en (auto-detected by default)
-
-Examples:
-    python ig_download.py "<username>_manifest.json"
-    python ig_download.py "<username>_manifest.json" --only direct
-    python ig_download.py "<username>_manifest.json" --only reels --reel-batch 15
-    python ig_download.py "<username>_manifest.json" --split-folders
-    python ig_download.py "<username>_manifest.json" --dry-run
-    python ig_download.py "<username>_manifest.json" --prefer-ytdlp-video --dry-run
-    python ig_download.py "<username>_manifest.json" --lang en
 """
 
 import argparse
@@ -39,6 +33,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 IMAGE_EXTS = (".jpg", ".jpeg", ".webp", ".png", ".heic")
 VIDEO_EXTS = (".mp4", ".mov", ".webm", ".mkv")
+ALL_MEDIA_EXTS = IMAGE_EXTS + VIDEO_EXTS
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -60,6 +55,8 @@ I18N = {
         "arg_compat_jpg": "图片统一保存为 .jpg（兼容旧版命名）",
         "arg_prefer_ytdlp": "将 720p Embed 视频改走 yt-dlp+ffmpeg 获取 1080p HD",
         "arg_dry_run": "仅预览待下载/跳过/即将过期统计，不执行下载",
+        "arg_force": "忽略本地已存在文件，强制重新下载",
+        "arg_only_codes": "仅下载指定 shortcode（逗号分隔，用于失败重试）",
         "arg_reel_batch": "本次 yt-dlp 最多处理几条（0 = 全部）",
         "arg_min_delay": "yt-dlp 条目间最小等待秒数",
         "arg_max_delay": "yt-dlp 条目间最大等待秒数",
@@ -68,26 +65,27 @@ I18N = {
         "arg_lang": "输出语言（zh / en，默认自动识别）",
         "file_not_found": "找不到文件: {path}",
         "target_account": "目标账号: @{username} -> {out_root}",
-        "overview": "直链媒体: {direct} | HD/缺失 yt-dlp 候选: {reels} | 跳过旧yt-dlp视频: {old} | 未选中跳过帖: {unsel}",
+        "overview": "直链媒体: {direct} | HD/缺失 yt-dlp 候选: {reels} | 跳过已存在视频: {old} | 未选中跳过帖: {unsel}",
         "hd_upgraded": "  [HD模式] 已将 {n} 条 720p Embed 视频转入 yt-dlp 1080p 队列",
         "expiry_warn": "  [链接时效提醒] 待下载直链中已过期: {exp} | 24h内过期: {soon}",
-        "dry_run_summary": "\n[Dry Run] CDN直链: 待下 {dp} / 已存在 {de} | yt-dlp队列: 待下 {yp} / 已归档 {ys}",
+        "dry_run_summary": "\n[Dry Run] CDN直链: 待下 {dp} / 本地已存在 {de} | yt-dlp队列: 待下 {yp} / 本地已存在 {ys}",
         "cdn_start": "\n[CDN 直链] 开始检查并下载（并发 {w}）...",
         "cdn_ok": "[下载] {name}",
         "cdn_err": "[失败] {name} -> {msg}",
-        "reels_header": "\n[Reels/HD队列] 候选 {total} 条 | 跳过已归档: {skip} | 待处理: {pend}",
+        "reels_header": "\n[Reels/HD队列] 候选 {total} 条 | 本地已存在跳过: {skip} | 待下载: {pend}",
         "err_no_ytdlp": "[错误] 未检测到 yt-dlp，请先执行: pip install -U yt-dlp",
         "warn_no_ffmpeg": "[警告] 未检测到 ffmpeg！多轨视频无法自动合并，建议先安装 ffmpeg 并重启终端。",
-        "ytdlp_item": "\n[{i}/{total}] yt-dlp: {code}",
-        "ytdlp_429": "\n[熔断] 检测到 429 限流（{code}），已停止队列；冷却后重跑同一命令即可续传。",
-        "ytdlp_login": "\n[熔断] 被登录墙拦截（{code}），已停止队列；可稍后加 --cookies-from-browser 重试。",
+        "ytdlp_item": "\n[{i}/{total}] yt-dlp: {code} -> {dir}",
+        "ytdlp_ok": "[视频完成] {code} ({files})",
+        "ytdlp_429": "\n[熔断] 检测到 429 限流（{code}），已停止队列；等待几分钟后点「重试失败项」即可续传。",
+        "ytdlp_login": "\n[熔断] 被登录墙拦截（{code}），已停止队列；请在高级设置中选择浏览器 Cookies 后重试。",
         "ytdlp_mixed_ok": "[图文混排] {code}：视频已下载完成（其中的图片已由直链处理）。",
-        "ytdlp_fail": "\n[跳过失败项] {code}（退出码 {rc}），继续下一条。",
+        "ytdlp_fail": "\n[失败] {code}（退出码 {rc}），继续下一条。",
         "waiting": "等待 {s:.1f}s...",
-        "failed_header": "\n失败直链清单（如提示 HTTP 403/410 通常是链接过期，回油猴重导 JSON 即可）：",
+        "failed_header": "\n失败清单：",
         "failed_more": "  ... 以及另外 {n} 条",
         "captions_saved": "[文案导出] 已写入 {path}（共 {n} 帖，含文案 {with_cap} 帖）",
-        "summary": "\n全部汇总 | 直链: 新下 {dok} / 跳过 {dskip} / 失败 {derr} | Reels(yt-dlp): 新下 {rok} / 跳过 {rskip} / 剩余 {rrem}",
+        "summary": "\n全部汇总 | 直链: 新下 {dok} / 本地已有跳过 {dskip} / 失败 {derr} | 视频(yt-dlp): 新下 {rok} / 本地已有跳过 {rskip} / 失败 {rerr} / 未跑剩余 {rrem}",
     },
     "en": {
         "desc": "Unified local downloader: concurrent CDN downloads + yt-dlp fallback/HD upgrades for Reels",
@@ -99,6 +97,8 @@ I18N = {
         "arg_compat_jpg": "Save all images with .jpg extension (legacy compatibility)",
         "arg_prefer_ytdlp": "Route 720p Embed videos through yt-dlp+ffmpeg for 1080p HD",
         "arg_dry_run": "Preview pending/skipped/expiring counts without downloading",
+        "arg_force": "Re-download even if files already exist on disk",
+        "arg_only_codes": "Only download specific shortcodes (comma-separated, for retry)",
         "arg_reel_batch": "Max yt-dlp items in this run (0 = all)",
         "arg_min_delay": "Minimum delay (seconds) between yt-dlp items",
         "arg_max_delay": "Maximum delay (seconds) between yt-dlp items",
@@ -107,26 +107,27 @@ I18N = {
         "arg_lang": "Output language (zh / en, auto-detected by default)",
         "file_not_found": "File not found: {path}",
         "target_account": "Target account: @{username} -> {out_root}",
-        "overview": "Direct media: {direct} | HD/missing yt-dlp candidates: {reels} | Skipped legacy yt-dlp videos: {old} | Unselected posts skipped: {unsel}",
+        "overview": "Direct media: {direct} | HD/missing yt-dlp candidates: {reels} | Existing videos skipped: {old} | Unselected posts skipped: {unsel}",
         "hd_upgraded": "  [HD mode] Moved {n} 720p Embed video(s) into the yt-dlp 1080p queue",
         "expiry_warn": "  [URL expiry] Pending direct URLs expired: {exp} | Expiring within 24h: {soon}",
-        "dry_run_summary": "\n[Dry Run] CDN direct: pending {dp} / existing {de} | yt-dlp queue: pending {yp} / archived {ys}",
+        "dry_run_summary": "\n[Dry Run] CDN direct: pending {dp} / on disk {de} | yt-dlp queue: pending {yp} / on disk {ys}",
         "cdn_start": "\n[CDN Direct] Checking and downloading (workers={w})...",
         "cdn_ok": "[OK] {name}",
         "cdn_err": "[ERR] {name} -> {msg}",
-        "reels_header": "\n[Reels/HD Queue] Candidates: {total} | Skipped archived: {skip} | Pending: {pend}",
+        "reels_header": "\n[Reels/HD Queue] Candidates: {total} | Already on disk: {skip} | Pending: {pend}",
         "err_no_ytdlp": "[Error] yt-dlp not found. Install with: pip install -U yt-dlp",
         "warn_no_ffmpeg": "[Warning] ffmpeg not found! Separated DASH streams cannot be merged automatically.",
-        "ytdlp_item": "\n[{i}/{total}] yt-dlp: {code}",
-        "ytdlp_429": "\n[Circuit Breaker] HTTP 429 rate-limit detected ({code}). Queue stopped; re-run later to resume.",
-        "ytdlp_login": "\n[Circuit Breaker] Login wall detected ({code}). Queue stopped; retry later with --cookies-from-browser.",
+        "ytdlp_item": "\n[{i}/{total}] yt-dlp: {code} -> {dir}",
+        "ytdlp_ok": "[Video OK] {code} ({files})",
+        "ytdlp_429": "\n[Circuit Breaker] HTTP 429 rate-limit detected ({code}). Queue stopped; wait a few minutes and click Retry Failed.",
+        "ytdlp_login": "\n[Circuit Breaker] Login wall detected ({code}). Select Browser Cookies in Advanced settings and retry.",
         "ytdlp_mixed_ok": "[Mixed Carousel] {code}: videos downloaded (image slides already handled by CDN).",
-        "ytdlp_fail": "\n[Skipped failed item] {code} (exit code {rc}), continuing to next item.",
+        "ytdlp_fail": "\n[Failed] {code} (exit code {rc}), continuing to next item.",
         "waiting": "Waiting {s:.1f}s...",
-        "failed_header": "\nFailed direct URLs (HTTP 403/410 usually means expired links; re-export manifest from the userscript):",
+        "failed_header": "\nFailed items:",
         "failed_more": "  ... and {n} more",
         "captions_saved": "[Captions] Wrote {path} ({n} posts, {with_cap} with captions)",
-        "summary": "\nSummary | Direct: downloaded {dok} / skipped {dskip} / failed {derr} | Reels (yt-dlp): downloaded {rok} / skipped {rskip} / remaining {rrem}",
+        "summary": "\nSummary | Direct: downloaded {dok} / skipped on disk {dskip} / failed {derr} | Video (yt-dlp): downloaded {rok} / skipped on disk {rskip} / failed {rerr} / remaining {rrem}",
     },
 }
 
@@ -245,6 +246,70 @@ def find_existing_ytdlp_video(out_dir: Path, shortcode: str):
     return None
 
 
+# ---- Disk-truth per-folder yt-dlp index (eliminates ghost archive skips!) ----
+def load_folder_ytdlp_index(out_dir: Path) -> dict[str, list[str]]:
+    idx_file = out_dir / ".ytdlp_index.json"
+    if not idx_file.exists():
+        return {}
+    try:
+        data = json.loads(idx_file.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_folder_ytdlp_index(out_dir: Path, idx_data: dict[str, list[str]]) -> None:
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        idx_file = out_dir / ".ytdlp_index.json"
+        idx_file.write_text(
+            json.dumps(idx_data, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    except Exception:
+        pass
+
+
+def has_existing_ytdlp_on_disk(out_dir: Path, shortcode: str) -> bool:
+    """True ONLY if actual non-empty video file(s) exist on disk in out_dir."""
+    if not out_dir.exists():
+        return False
+    if find_existing_ytdlp_video(out_dir, shortcode) is not None:
+        return True
+    idx = load_folder_ytdlp_index(out_dir)
+    recorded_files = idx.get(shortcode)
+    if isinstance(recorded_files, list) and recorded_files:
+        existing = [
+            fn
+            for fn in recorded_files
+            if (out_dir / fn).is_file() and (out_dir / fn).stat().st_size > 0
+        ]
+        if existing:
+            return True
+    return False
+
+
+def record_ytdlp_downloaded_files(
+    out_dir: Path, shortcode: str, new_files: list[str]
+) -> None:
+    if not new_files:
+        return
+    idx = load_folder_ytdlp_index(out_dir)
+    prev = idx.get(shortcode) if isinstance(idx.get(shortcode), list) else []
+    merged = sorted(set(prev) | set(new_files))
+    idx[shortcode] = merged
+    save_folder_ytdlp_index(out_dir, idx)
+
+
+def snapshot_video_files(out_dir: Path) -> set[str]:
+    if not out_dir.exists():
+        return set()
+    return {
+        p.name
+        for p in out_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in VIDEO_EXTS and p.stat().st_size > 0
+    }
+
+
 def sanitize_folder_name(name: str, fallback: str = "all_saved") -> str:
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", (name or "").strip())
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
@@ -279,7 +344,12 @@ def resolve_subdir(
 
 
 def build_tasks(
-    manifest_path: Path, split_folders: bool, compat_jpg: bool, prefer_ytdlp_video: bool
+    manifest_path: Path,
+    split_folders: bool,
+    compat_jpg: bool,
+    prefer_ytdlp_video: bool,
+    force: bool = False,
+    only_codes: set[str] | None = None,
 ):
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     username = data["username"]
@@ -304,6 +374,9 @@ def build_tasks(
             continue
 
         code = post["shortcode"]
+        if only_codes is not None and code not in only_codes:
+            continue
+
         sources = post.get("sources") or ["post"]
         product_type = post.get("product_type") or ""
         collection_name = post.get("collection_name") or ""
@@ -326,8 +399,13 @@ def build_tasks(
         multi = len(media_list) > 1
         post_needs_ytdlp = False
 
-        if not multi and media_list and media_list[0].get("type") == "video":
-            if find_existing_ytdlp_video(out_dir, code) is not None:
+        if (
+            not force
+            and not multi
+            and media_list
+            and media_list[0].get("type") == "video"
+        ):
+            if has_existing_ytdlp_on_disk(out_dir, code):
                 stats["skipped_existing_ytdlp"] += 1
                 continue
 
@@ -348,7 +426,7 @@ def build_tasks(
             if not url:
                 continue
 
-            if find_existing_media(out_dir, base_name, mtype) is None:
+            if force or find_existing_media(out_dir, base_name, mtype) is None:
                 exp = parse_oe_expiry(url)
                 if exp is not None:
                     delta_h = (exp - now_utc).total_seconds() / 3600.0
@@ -357,7 +435,9 @@ def build_tasks(
                     elif delta_h <= 24:
                         stats["expiring_soon_urls"] += 1
 
-            direct_tasks.append((url, out_dir, base_name, mtype, compat_jpg))
+            direct_tasks.append(
+                (url, out_dir, base_name, mtype, compat_jpg, code, force)
+            )
 
         if post_needs_ytdlp and code not in seen_ytdlp:
             seen_ytdlp.add(code)
@@ -369,12 +449,13 @@ def build_tasks(
 
 
 def download_one_cdn(task, max_retries: int = 3):
-    url, out_dir, base_name, mtype, compat_jpg = task
+    url, out_dir, base_name, mtype, compat_jpg, code, force = task
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    existing = find_existing_media(out_dir, base_name, mtype)
-    if existing is not None:
-        return "skip", existing.name, None
+    if not force:
+        existing = find_existing_media(out_dir, base_name, mtype)
+        if existing is not None:
+            return "skip", existing.name, None, code
 
     req = urllib.request.Request(url, headers=HEADERS)
     last_err = None
@@ -397,7 +478,7 @@ def download_one_cdn(task, max_retries: int = 3):
                             break
                         f.write(chunk)
             os.replace(tmp, dest)
-            return "ok", dest.name, None
+            return "ok", dest.name, None, code
         except urllib.error.HTTPError as e:
             last_err = f"HTTP {e.code}"
             if tmp and tmp.exists():
@@ -415,7 +496,7 @@ def download_one_cdn(task, max_retries: int = 3):
                 )
                 time.sleep(wait)
                 continue
-            return "err", f"{base_name} ({mtype})", last_err
+            return "err", f"{base_name} ({mtype})", last_err, code
         except Exception as e:
             last_err = str(e)
             if tmp and tmp.exists():
@@ -423,55 +504,44 @@ def download_one_cdn(task, max_retries: int = 3):
             if attempt < max_retries:
                 time.sleep(1.5 * (attempt + 1))
                 continue
-    return "err", f"{base_name} ({mtype})", last_err
+    return "err", f"{base_name} ({mtype})", last_err, code
 
 
-def load_archive_ids(archive_file: Path) -> set:
-    if not archive_file.exists():
-        return set()
-    ids = set()
-    for line in archive_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-        parts = line.strip().split()
-        if len(parts) >= 2:
-            ids.add(parts[1])
-        elif parts:
-            ids.add(parts[0])
-    return ids
-
-
-def filter_pending_ytdlp(archive_file: Path, reel_items):
-    archived_ids = load_archive_ids(archive_file)
+def filter_pending_ytdlp(reel_items, force: bool = False):
     pending = []
     skipped = 0
     for item in reel_items:
         code, out_dir = item[0], item[1]
-        if code in archived_ids or find_existing_ytdlp_video(out_dir, code) is not None:
+        if not force and has_existing_ytdlp_on_disk(out_dir, code):
             skipped += 1
             continue
         pending.append(item)
     return pending, skipped
 
 
-def run_ytdlp_reels(manifest_path: Path, username: str, reel_items, args, msg):
-    archive_file = manifest_path.parent / f"{username}_ytdlp_archive.txt"
-    pending, skipped = filter_pending_ytdlp(archive_file, reel_items)
+def run_ytdlp_reels(reel_items, args, msg):
+    pending, skipped = filter_pending_ytdlp(reel_items, force=args.force)
 
     print(
         msg["reels_header"].format(
             total=len(reel_items), skip=skipped, pend=len(pending)
-        )
+        ),
+        flush=True,
     )
     if not pending:
-        return 0, skipped, 0
+        return 0, skipped, 0, 0, [], []
 
     if not shutil.which("yt-dlp"):
-        print(msg["err_no_ytdlp"])
-        return 0, skipped, len(pending)
+        print(msg["err_no_ytdlp"], flush=True)
+        return 0, skipped, len(pending), 0, [it[0] for it in pending], ["no_ytdlp"]
     if not shutil.which("ffmpeg"):
-        print(msg["warn_no_ffmpeg"])
+        print(msg["warn_no_ffmpeg"], flush=True)
 
     target = pending if args.reel_batch <= 0 else pending[: args.reel_batch]
     ok = 0
+    err_count = 0
+    failed_codes: list[str] = []
+    error_tags: set[str] = set()
 
     for idx, item in enumerate(target, start=1):
         code, out_dir, sources = item[0], item[1], item[2]
@@ -479,13 +549,20 @@ def run_ytdlp_reels(manifest_path: Path, username: str, reel_items, args, msg):
         out_dir.mkdir(parents=True, exist_ok=True)
         kind = "reel" if "reel" in sources else "p"
         url = f"https://www.instagram.com/{kind}/{code}/"
-        print(msg["ytdlp_item"].format(i=idx, total=len(target), code=code))
+        rel_dir = out_dir.name
+        print(
+            msg["ytdlp_item"].format(i=idx, total=len(target), code=code, dir=rel_dir),
+            flush=True,
+        )
 
+        before_files = snapshot_video_files(out_dir)
         out_tpl = (
             f"%(upload_date)s_@{owner_tag}_%(id)s.%(ext)s"
             if owner_tag
             else "%(upload_date)s_%(id)s.%(ext)s"
         )
+        # Note: No --download-archive passed to yt-dlp because disk-truth check already handles
+        # skip/resume cleanly and deleting a local file must allow immediate re-download.
         cmd = [
             "yt-dlp",
             "--no-playlist",
@@ -494,15 +571,15 @@ def run_ytdlp_reels(manifest_path: Path, username: str, reel_items, args, msg):
             "2",
             "--sleep-requests",
             str(args.sleep_requests),
-            "--download-archive",
-            str(archive_file),
             "-f",
-            "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]",
+            "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
             "--merge-output-format",
             "mp4",
             "-o",
             str(out_dir / out_tpl),
         ]
+        if args.force:
+            cmd.append("--force-overwrites")
         if args.cookies_from_browser:
             cmd.extend(["--cookies-from-browser", args.cookies_from_browser])
         cmd.append(url)
@@ -511,9 +588,14 @@ def run_ytdlp_reels(manifest_path: Path, username: str, reel_items, args, msg):
             cmd, text=True, capture_output=True, encoding="utf-8", errors="replace"
         )
         if res.stdout:
-            print(res.stdout, end="")
+            print(res.stdout, end="", flush=True)
         if res.stderr:
-            print(res.stderr, end="", file=sys.stderr)
+            print(res.stderr, end="", file=sys.stderr, flush=True)
+
+        after_files = snapshot_video_files(out_dir)
+        new_files = sorted(after_files - before_files)
+        if new_files:
+            record_ytdlp_downloaded_files(out_dir, code, new_files)
 
         combined = f"{res.stdout}\n{res.stderr}".lower()
         if res.returncode != 0:
@@ -522,15 +604,37 @@ def run_ytdlp_reels(manifest_path: Path, username: str, reel_items, args, msg):
                 or "too many requests" in combined
                 or "rate-limit" in combined
             ):
-                print(msg["ytdlp_429"].format(code=code))
-                return ok, skipped, len(pending) - ok
+                print(msg["ytdlp_429"].format(code=code), flush=True)
+                error_tags.add("rate_limit_429")
+                rest_codes = [it[0] for it in target[idx - 1 :]]
+                failed_codes.extend(rest_codes)
+                return (
+                    ok,
+                    skipped,
+                    err_count + 1,
+                    len(pending) - ok - err_count - 1,
+                    failed_codes,
+                    sorted(error_tags),
+                )
             if (
                 "login" in combined
                 or "cookies" in combined
                 or "empty media response" in combined
+                or "not available" in combined
+                and "logged-in" in combined
             ):
-                print(msg["ytdlp_login"].format(code=code))
-                return ok, skipped, len(pending) - ok
+                print(msg["ytdlp_login"].format(code=code), flush=True)
+                error_tags.add("login_wall")
+                rest_codes = [it[0] for it in target[idx - 1 :]]
+                failed_codes.extend(rest_codes)
+                return (
+                    ok,
+                    skipped,
+                    err_count + 1,
+                    len(pending) - ok - err_count - 1,
+                    failed_codes,
+                    sorted(error_tags),
+                )
 
             error_lines = [
                 ln.strip()
@@ -541,31 +645,37 @@ def run_ytdlp_reels(manifest_path: Path, username: str, reel_items, args, msg):
                 "no video formats found" in ln for ln in error_lines
             )
             if only_no_video:
-                print(msg["ytdlp_mixed_ok"].format(code=code))
-                try:
-                    existing_ids = load_archive_ids(archive_file)
-                    if code not in existing_ids:
-                        with open(archive_file, "a", encoding="utf-8") as af:
-                            af.write(f"instagram {code}\n")
-                except Exception:
-                    pass
+                print(msg["ytdlp_mixed_ok"].format(code=code), flush=True)
                 ok += 1
             else:
-                print(msg["ytdlp_fail"].format(code=code, rc=res.returncode))
+                print(
+                    msg["ytdlp_fail"].format(code=code, rc=res.returncode), flush=True
+                )
+                err_count += 1
+                failed_codes.append(code)
+                if "ffmpeg" in combined or "merger" in combined:
+                    error_tags.add("ffmpeg_error")
+                elif "403" in combined or "410" in combined or "expired" in combined:
+                    error_tags.add("url_expired")
+                else:
+                    error_tags.add("ytdlp_error")
                 continue
-
-        if res.returncode == 0:
+        else:
             ok += 1
-        already = (
-            "has already been recorded in the archive" in combined
-            or "has already been downloaded" in combined
-        )
+            if new_files:
+                print(
+                    msg["ytdlp_ok"].format(code=code, files=", ".join(new_files)),
+                    flush=True,
+                )
+
+        already = "has already been downloaded" in combined
         if not already and idx < len(target) and args.reel_max_delay > 0:
             wait = random.uniform(args.reel_min_delay, args.reel_max_delay)
-            print(msg["waiting"].format(s=wait))
+            print(msg["waiting"].format(s=wait), flush=True)
             time.sleep(wait)
 
-    return ok, skipped, max(0, len(pending) - ok)
+    remaining = max(0, len(pending) - len(target))
+    return ok, skipped, err_count, remaining, failed_codes, sorted(error_tags)
 
 
 def export_captions_markdown(
@@ -673,6 +783,10 @@ def export_captions_markdown(
     return md_path, total_posts, with_caption
 
 
+def emit_hub_summary(payload: dict) -> None:
+    print("[HUB_SUMMARY] " + json.dumps(payload, ensure_ascii=False), flush=True)
+
+
 def main():
     lang = peek_lang(sys.argv[1:])
     msg = I18N[lang]
@@ -691,6 +805,8 @@ def main():
     parser.add_argument(
         "--save-captions", action="store_true", help=msg["arg_save_captions"]
     )
+    parser.add_argument("--force", action="store_true", help=msg["arg_force"])
+    parser.add_argument("--only-codes", default="", help=msg["arg_only_codes"])
     parser.add_argument(
         "--prefer-ytdlp-video", action="store_true", help=msg["arg_prefer_ytdlp"]
     )
@@ -714,72 +830,126 @@ def main():
 
     manifest_path = Path(args.manifest).expanduser().resolve()
     if not manifest_path.exists():
-        print(msg["file_not_found"].format(path=manifest_path))
+        print(msg["file_not_found"].format(path=manifest_path), flush=True)
         sys.exit(1)
 
-    username, out_root, direct_tasks, reel_items, stats = build_tasks(
-        manifest_path, args.split_folders, args.compat_jpg, args.prefer_ytdlp_video
+    only_codes = (
+        {c.strip() for c in args.only_codes.split(",") if c.strip()}
+        if args.only_codes
+        else None
     )
-    print(msg["target_account"].format(username=username, out_root=out_root))
+
+    username, out_root, direct_tasks, reel_items, stats = build_tasks(
+        manifest_path,
+        args.split_folders,
+        args.compat_jpg,
+        args.prefer_ytdlp_video,
+        force=args.force,
+        only_codes=only_codes,
+    )
+    print(
+        msg["target_account"].format(username=username, out_root=out_root), flush=True
+    )
     print(
         msg["overview"].format(
             direct=len(direct_tasks),
             reels=len(reel_items),
             old=stats["skipped_existing_ytdlp"],
             unsel=stats["skipped_unselected"],
-        )
+        ),
+        flush=True,
     )
     if args.prefer_ytdlp_video and stats["upgraded_embed_to_ytdlp"] > 0:
-        print(msg["hd_upgraded"].format(n=stats["upgraded_embed_to_ytdlp"]))
+        print(msg["hd_upgraded"].format(n=stats["upgraded_embed_to_ytdlp"]), flush=True)
     if stats["expired_urls"] > 0 or stats["expiring_soon_urls"] > 0:
         print(
             msg["expiry_warn"].format(
                 exp=stats["expired_urls"], soon=stats["expiring_soon_urls"]
-            )
+            ),
+            flush=True,
         )
 
     if args.dry_run:
-        direct_existing = sum(
-            1
-            for _, d, b, t, _ in direct_tasks
-            if find_existing_media(d, b, t) is not None
+        direct_existing = (
+            0
+            if args.force
+            else sum(
+                1
+                for _, d, b, t, _, _, _ in direct_tasks
+                if find_existing_media(d, b, t) is not None
+            )
         )
         direct_pending = len(direct_tasks) - direct_existing
-        archive_file = manifest_path.parent / f"{username}_ytdlp_archive.txt"
-        ytdlp_pending, ytdlp_skipped = filter_pending_ytdlp(archive_file, reel_items)
+        ytdlp_pending, ytdlp_skipped = filter_pending_ytdlp(
+            reel_items, force=args.force
+        )
+        ytdlp_skipped += stats["skipped_existing_ytdlp"]
         print(
             msg["dry_run_summary"].format(
                 dp=direct_pending,
                 de=direct_existing,
                 yp=len(ytdlp_pending),
                 ys=ytdlp_skipped,
-            )
+            ),
+            flush=True,
+        )
+        emit_hub_summary(
+            {
+                "dry_run": True,
+                "downloaded": 0,
+                "skipped": direct_existing + ytdlp_skipped,
+                "failed": 0,
+                "pending": direct_pending + len(ytdlp_pending),
+                "total": len(direct_tasks)
+                + len(reel_items)
+                + stats["skipped_existing_ytdlp"],
+                "failed_codes": [],
+                "error_tags": ["url_expired"] if stats["expired_urls"] > 0 else [],
+            }
         )
         return
 
     d_ok = d_skip = d_err = 0
-    failed_items = []
+    failed_items: list[str] = []
+    failed_codes: list[str] = []
+    error_tags: set[str] = set()
+
     if args.only in ("all", "direct") and direct_tasks:
-        print(msg["cdn_start"].format(w=args.workers))
+        print(msg["cdn_start"].format(w=args.workers), flush=True)
         with ThreadPoolExecutor(max_workers=args.workers) as ex:
             futures = [ex.submit(download_one_cdn, t) for t in direct_tasks]
             for fut in as_completed(futures):
-                status, name, err_msg = fut.result()
+                status, name, err_msg, code = fut.result()
                 if status == "ok":
                     d_ok += 1
-                    print(msg["cdn_ok"].format(name=name))
+                    print(msg["cdn_ok"].format(name=name), flush=True)
                 elif status == "skip":
                     d_skip += 1
                 else:
                     d_err += 1
                     failed_items.append(f"{name} -> {err_msg}")
-                    print(msg["cdn_err"].format(name=name, msg=err_msg))
+                    if code not in failed_codes:
+                        failed_codes.append(code)
+                    em = (err_msg or "").lower()
+                    if "403" in em or "410" in em:
+                        error_tags.add("url_expired")
+                    elif "429" in em:
+                        error_tags.add("rate_limit_429")
+                    else:
+                        error_tags.add("network_error")
+                    print(msg["cdn_err"].format(name=name, msg=err_msg), flush=True)
 
-    r_ok = r_skip = r_rem = 0
+    r_ok = r_skip = r_err = r_rem = 0
     if args.only in ("all", "reels") and reel_items:
-        r_ok, r_skip, r_rem = run_ytdlp_reels(
-            manifest_path, username, reel_items, args, msg
+        r_ok, r_skip, r_err, r_rem, r_fail_codes, r_tags = run_ytdlp_reels(
+            reel_items, args, msg
         )
+        for c in r_fail_codes:
+            if c not in failed_codes:
+                failed_codes.append(c)
+        error_tags.update(r_tags)
+
+    r_skip += stats["skipped_existing_ytdlp"]
 
     if args.save_captions:
         md_path, cap_total, cap_nonempty = export_captions_markdown(
@@ -788,20 +958,42 @@ def main():
         print(
             msg["captions_saved"].format(
                 path=md_path.name, n=cap_total, with_cap=cap_nonempty
-            )
+            ),
+            flush=True,
         )
 
     if failed_items:
-        print(msg["failed_header"])
+        print(msg["failed_header"], flush=True)
         for fitem in failed_items[:20]:
-            print(f"  - {fitem}")
+            print(f"  - {fitem}", flush=True)
         if len(failed_items) > 20:
-            print(msg["failed_more"].format(n=len(failed_items) - 20))
+            print(msg["failed_more"].format(n=len(failed_items) - 20), flush=True)
 
     print(
         msg["summary"].format(
-            dok=d_ok, dskip=d_skip, derr=d_err, rok=r_ok, rskip=r_skip, rrem=r_rem
-        )
+            dok=d_ok,
+            dskip=d_skip,
+            derr=d_err,
+            rok=r_ok,
+            rskip=r_skip,
+            rerr=r_err,
+            rrem=r_rem,
+        ),
+        flush=True,
+    )
+
+    total_items = d_ok + d_skip + d_err + r_ok + r_skip + r_err + r_rem
+    emit_hub_summary(
+        {
+            "dry_run": False,
+            "downloaded": d_ok + r_ok,
+            "skipped": d_skip + r_skip,
+            "failed": d_err + r_err,
+            "remaining": r_rem,
+            "total": total_items,
+            "failed_codes": failed_codes,
+            "error_tags": sorted(error_tags),
+        }
     )
 
 

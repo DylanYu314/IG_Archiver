@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Local Control Hub server (M2.5+) for IG Manifest Archiver.
+"""Local Control Hub server (M2.5 / v2.7) for IG Manifest Archiver.
 
 Zero external dependencies (Python 3.10+ stdlib only).
 Listens strictly on 127.0.0.1 to bridge the browser userscript, visual Picker, and ig_download.py.
-Supports persistent background job tracking across page reloads and manifest switching.
+Features:
+- Persistent background jobs with live log streaming AND terminal echo
+- Structured [HUB_SUMMARY] parsing (downloaded / skipped / failed / diagnostics)
+- One-click retry for failed or interrupted jobs (POST /api/job/<id>/retry)
+- Recent manifest switcher (GET /api/manifests)
 """
 
 import argparse
@@ -76,6 +80,105 @@ def summarize_manifest_label(data: dict) -> str:
     return f"@{user}"
 
 
+def build_downloader_cmd(
+    manifest_file: Path, opts: dict, only_codes: list[str] | None = None
+) -> list[str]:
+    cmd = [sys.executable, str(DOWNLOADER_PY), str(manifest_file)]
+    only = opts.get("only", "all")
+    if only in ("all", "direct", "reels"):
+        cmd.extend(["--only", only])
+    if opts.get("dry_run"):
+        cmd.append("--dry-run")
+    if opts.get("split_folders"):
+        cmd.append("--split-folders")
+    if opts.get("prefer_ytdlp_video"):
+        cmd.append("--prefer-ytdlp-video")
+    if opts.get("compat_jpg"):
+        cmd.append("--compat-jpg")
+    if opts.get("save_captions"):
+        cmd.append("--save-captions")
+    if opts.get("force"):
+        cmd.append("--force")
+    if only_codes:
+        cmd.extend(["--only-codes", ",".join(only_codes)])
+
+    try:
+        workers = max(1, min(16, int(opts.get("workers", 6))))
+        cmd.extend(["--workers", str(workers)])
+    except (TypeError, ValueError):
+        pass
+
+    try:
+        reel_batch = max(0, int(opts.get("reel_batch", 0)))
+        if reel_batch > 0:
+            cmd.extend(["--reel-batch", str(reel_batch)])
+    except (TypeError, ValueError):
+        pass
+
+    cookies = str(opts.get("cookies_from_browser") or "").strip().lower()
+    if cookies in ("chrome", "edge", "firefox", "brave", "safari", "opera"):
+        cmd.extend(["--cookies-from-browser", cookies])
+
+    lang = str(opts.get("lang") or "").strip().lower()
+    if lang in ("zh", "en"):
+        cmd.extend(["--lang", lang])
+    return cmd
+
+
+def launch_job(
+    manifest: dict,
+    opts: dict,
+    only_codes: list[str] | None = None,
+    label_suffix: str = "",
+) -> tuple[str, str, str]:
+    username = sanitize_username(str(manifest.get("username") or "instagram_user"))
+    job_id = uuid.uuid4().hex[:12]
+    manifest_file = DOWNLOADER_DIR / f"{username}_hub_{job_id}_manifest.json"
+    manifest_file.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    cmd = build_downloader_cmd(manifest_file, opts, only_codes=only_codes)
+    label = summarize_manifest_label(manifest)
+    if opts.get("dry_run"):
+        label = f"{label} [Dry Run]"
+    if label_suffix:
+        label = f"{label} {label_suffix}"
+
+    with STATE_LOCK:
+        JOBS[job_id] = {
+            "status": "running",
+            "exit_code": None,
+            "lines": [
+                f"$ python ig_download.py {manifest_file.name} " + " ".join(cmd[3:])
+            ],
+            "proc": None,
+            "username": username,
+            "label": label,
+            "created_at": time.time(),
+            "finished_at": None,
+            "dry_run": bool(opts.get("dry_run")),
+            "summary": None,
+            "manifest": manifest,
+            "options": dict(opts),
+        }
+        if len(JOBS) > 20:
+            for old_id in list(JOBS.keys()):
+                if len(JOBS) <= 20:
+                    break
+                if old_id != job_id and JOBS[old_id]["status"] != "running":
+                    JOBS.pop(old_id, None)
+
+    print(f"\n[Hub] Starting job {job_id}: {label}", flush=True)
+    t = threading.Thread(
+        target=run_download_job,
+        args=(job_id, cmd, manifest_file),
+        daemon=True,
+    )
+    t.start()
+    return job_id, username, label
+
+
 def run_download_job(
     job_id: str, cmd: list[str], temp_manifest: Path | None = None
 ) -> None:
@@ -100,18 +203,40 @@ def run_download_job(
             job["proc"] = proc
 
         assert proc.stdout is not None
-        for line in proc.stdout:
+        for raw_line in proc.stdout:
+            line = raw_line.rstrip("\r\n")
+            if line.startswith("[HUB_SUMMARY] "):
+                try:
+                    parsed = json.loads(line[len("[HUB_SUMMARY] ") :])
+                    with STATE_LOCK:
+                        job["summary"] = parsed
+                except Exception:
+                    pass
+                continue
+            print(f"[{job['label']}] {line}", flush=True)
             with STATE_LOCK:
-                job["lines"].append(line.rstrip("\r\n"))
+                job["lines"].append(line)
 
         rc = proc.wait()
         with STATE_LOCK:
             if job["status"] != "stopped":
-                job["status"] = "done" if rc == 0 else "error"
+                summary = job.get("summary") or {}
+                failed_cnt = int(summary.get("failed") or 0)
+                if rc != 0:
+                    job["status"] = "error"
+                elif failed_cnt > 0:
+                    job["status"] = "partial"
+                else:
+                    job["status"] = "done"
             job["exit_code"] = rc
             job["proc"] = None
             job["finished_at"] = time.time()
+        print(
+            f"[Hub] Job {job_id} ({job['label']}) finished -> status={job['status']} rc={rc}",
+            flush=True,
+        )
     except Exception as exc:
+        print(f"[Hub Error] Job {job_id}: {exc}", flush=True)
         with STATE_LOCK:
             job["lines"].append(f"[Hub Error] {exc}")
             job["status"] = "error"
@@ -126,13 +251,31 @@ def run_download_job(
                 pass
 
 
+def serialize_job_meta(jid: str, j: dict) -> dict:
+    summary = j.get("summary")
+    failed_codes = (summary or {}).get("failed_codes") or []
+    can_retry = j["status"] in ("partial", "error", "stopped") or bool(failed_codes)
+    return {
+        "job_id": jid,
+        "username": j["username"],
+        "label": j["label"],
+        "status": j["status"],
+        "exit_code": j["exit_code"],
+        "line_count": len(j["lines"]),
+        "created_at": j["created_at"],
+        "finished_at": j.get("finished_at"),
+        "dry_run": j.get("dry_run", False),
+        "summary": summary,
+        "can_retry": can_retry,
+    }
+
+
 def build_handler(port: int):
     local_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
     capture_origins = local_origins | {"https://www.instagram.com"}
 
     class HubHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
-            # Keep terminal output concise
             pass
 
         def _origin(self) -> str:
@@ -214,7 +357,7 @@ def build_handler(port: int):
                     200,
                     {
                         "ok": True,
-                        "hub_version": "2.6",
+                        "hub_version": "2.7",
                         "env": check_env(),
                         "latest_manifest_id": latest,
                         "running_jobs": running_jobs,
@@ -248,20 +391,7 @@ def build_handler(port: int):
 
             if path == "/api/jobs":
                 with STATE_LOCK:
-                    items = [
-                        {
-                            "job_id": jid,
-                            "username": j["username"],
-                            "label": j["label"],
-                            "status": j["status"],
-                            "exit_code": j["exit_code"],
-                            "line_count": len(j["lines"]),
-                            "created_at": j["created_at"],
-                            "finished_at": j.get("finished_at"),
-                            "dry_run": j.get("dry_run", False),
-                        }
-                        for jid, j in JOBS.items()
-                    ]
+                    items = [serialize_job_meta(jid, j) for jid, j in JOBS.items()]
                 items.sort(key=lambda x: x["created_at"], reverse=True)
                 self._send_json(200, {"ok": True, "jobs": items})
                 return
@@ -278,13 +408,10 @@ def build_handler(port: int):
                         self._send_json(404, {"ok": False, "error": "Job not found"})
                         return
                     new_lines = job["lines"][offset:]
+                    meta = serialize_job_meta(job_id, job)
                     resp = {
                         "ok": True,
-                        "job_id": job_id,
-                        "username": job["username"],
-                        "label": job["label"],
-                        "status": job["status"],
-                        "exit_code": job["exit_code"],
+                        **meta,
                         "lines": new_lines,
                         "next_offset": offset + len(new_lines),
                     }
@@ -299,7 +426,6 @@ def build_handler(port: int):
             path = parsed.path
             origin = self._origin()
 
-            # 1. Userscript pushes manifest to local Hub
             if path == "/api/manifest":
                 if origin and origin not in capture_origins:
                     self._send_json(403, {"ok": False, "error": "Forbidden origin"})
@@ -331,7 +457,6 @@ def build_handler(port: int):
                         "received_at": time.time(),
                     }
                     LATEST_MANIFEST_ID = mid
-                    # Keep memory bounded to last 15 manifests
                     if len(MANIFESTS) > 15:
                         oldest = next(iter(MANIFESTS))
                         if oldest != mid:
@@ -339,7 +464,8 @@ def build_handler(port: int):
                             MANIFEST_META.pop(oldest, None)
                 hub_url = f"http://127.0.0.1:{port}/?id={mid}"
                 print(
-                    f"[Hub] Received manifest {label} ({len(data['posts'])} posts) -> {hub_url}"
+                    f"[Hub] Received manifest {label} ({len(data['posts'])} posts) -> {hub_url}",
+                    flush=True,
                 )
                 self._send_json(
                     200,
@@ -354,7 +480,6 @@ def build_handler(port: int):
                 )
                 return
 
-            # All other POST routes are strictly same-origin local Hub UI only
             if origin and origin not in local_origins:
                 self._send_json(
                     403, {"ok": False, "error": "Local Hub origin required"}
@@ -370,94 +495,52 @@ def build_handler(port: int):
                     return
                 manifest = body["manifest"]
                 opts = body.get("options") or {}
-                username = sanitize_username(
-                    str(manifest.get("username") or "instagram_user")
-                )
-                job_id = uuid.uuid4().hex[:12]
-
-                # Per-job manifest file inside downloader/ so concurrent jobs never collide
-                # while keeping ytdlp_archive.txt aligned with CLI runs
-                manifest_file = (
-                    DOWNLOADER_DIR / f"{username}_hub_{job_id}_manifest.json"
-                )
-                manifest_file.write_text(
-                    json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
-                )
-
-                cmd = [sys.executable, str(DOWNLOADER_PY), str(manifest_file)]
-                only = opts.get("only", "all")
-                if only in ("all", "direct", "reels"):
-                    cmd.extend(["--only", only])
-                if opts.get("dry_run"):
-                    cmd.append("--dry-run")
-                if opts.get("split_folders"):
-                    cmd.append("--split-folders")
-                if opts.get("prefer_ytdlp_video"):
-                    cmd.append("--prefer-ytdlp-video")
-                if opts.get("compat_jpg"):
-                    cmd.append("--compat-jpg")
-                if opts.get("save_captions"):
-                    cmd.append("--save-captions")
-
-                try:
-                    workers = max(1, min(16, int(opts.get("workers", 6))))
-                    cmd.extend(["--workers", str(workers)])
-                except (TypeError, ValueError):
-                    pass
-
-                try:
-                    reel_batch = max(0, int(opts.get("reel_batch", 0)))
-                    if reel_batch > 0:
-                        cmd.extend(["--reel-batch", str(reel_batch)])
-                except (TypeError, ValueError):
-                    pass
-
-                cookies = str(opts.get("cookies_from_browser") or "").strip().lower()
-                if cookies in ("chrome", "edge", "firefox", "brave", "safari", "opera"):
-                    cmd.extend(["--cookies-from-browser", cookies])
-
-                lang = str(opts.get("lang") or "").strip().lower()
-                if lang in ("zh", "en"):
-                    cmd.extend(["--lang", lang])
-
-                label = summarize_manifest_label(manifest)
-                if opts.get("dry_run"):
-                    label = f"{label} [Dry Run]"
-
-                with STATE_LOCK:
-                    JOBS[job_id] = {
-                        "status": "running",
-                        "exit_code": None,
-                        "lines": [
-                            f"$ python ig_download.py {manifest_file.name} "
-                            + " ".join(cmd[3:])
-                        ],
-                        "proc": None,
-                        "username": username,
-                        "label": label,
-                        "created_at": time.time(),
-                        "finished_at": None,
-                        "dry_run": bool(opts.get("dry_run")),
-                    }
-                    # Evict oldest finished jobs if > 20
-                    if len(JOBS) > 20:
-                        for old_id in list(JOBS.keys()):
-                            if len(JOBS) <= 20:
-                                break
-                            if old_id != job_id and JOBS[old_id]["status"] != "running":
-                                JOBS.pop(old_id, None)
-
-                t = threading.Thread(
-                    target=run_download_job,
-                    args=(job_id, cmd, manifest_file),
-                    daemon=True,
-                )
-                t.start()
+                job_id, username, label = launch_job(manifest, opts)
                 self._send_json(
                     200,
                     {
                         "ok": True,
                         "job_id": job_id,
+                        "username": username,
+                        "label": label,
+                    },
+                )
+                return
+
+            if path.startswith("/api/job/") and path.endswith("/retry"):
+                job_id = path[len("/api/job/") : -len("/retry")].strip("/")
+                with STATE_LOCK:
+                    old_job = JOBS.get(job_id)
+                    if not old_job:
+                        self._send_json(404, {"ok": False, "error": "Job not found"})
+                        return
+                    manifest = old_job.get("manifest")
+                    opts = dict(old_job.get("options") or {})
+                    summary = old_job.get("summary") or {}
+                    failed_codes = list(summary.get("failed_codes") or [])
+                if not isinstance(manifest, dict):
+                    self._send_json(
+                        400, {"ok": False, "error": "Original manifest unavailable"}
+                    )
+                    return
+                req_body = self._read_json_body() or {}
+                if isinstance(req_body.get("options"), dict):
+                    opts.update(req_body["options"])
+                opts["dry_run"] = False
+                use_codes = (
+                    failed_codes
+                    if (failed_codes and not req_body.get("retry_all"))
+                    else None
+                )
+                suffix = f"[Retry {len(use_codes)}]" if use_codes else "[Retry]"
+                new_id, username, label = launch_job(
+                    manifest, opts, only_codes=use_codes, label_suffix=suffix
+                )
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "job_id": new_id,
                         "username": username,
                         "label": label,
                     },
@@ -515,11 +598,12 @@ def main():
 
     url = f"http://127.0.0.1:{args.port}/"
     server = ThreadingHTTPServer(("127.0.0.1", args.port), build_handler(args.port))
-    print("=" * 54)
-    print("  IG Manifest Archiver — Local Control Hub (M2.5)")
+    print("=" * 56)
+    print("  IG Manifest Archiver — Local Control Hub (v2.7)")
     print(f"  URL: {url}")
+    print("  Live download logs will appear both here and in Hub UI.")
     print("  Press Ctrl+C to stop.")
-    print("=" * 54)
+    print("=" * 56, flush=True)
 
     if not args.no_open:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
