@@ -877,6 +877,11 @@
           <input type="checkbox" id="optPinSplit" checked />
           <span id="lblPinSplit"></span>
         </label>
+        <label class="opt-item">
+          <input type="checkbox" id="optPinSaveMeta" checked />
+          <span id="lblPinSaveMeta"></span>
+          <span class="tip" id="tipPinSaveMeta">?</span>
+        </label>
       </div>
 
       <button id="advToggleBtn" class="ghost" type="button"></button>
@@ -953,7 +958,7 @@
 
   <script>
     const LANG_KEY = 'ig_picker_lang_v1';
-    const EXPECTED_HUB_VERSION = '3.1';
+    const EXPECTED_HUB_VERSION = '3.2';
     const GROUP_COLORS = ['#8b5cf6', '#06b6d4', '#f59e0b', '#ec4899', '#10b981', '#f97316'];
 
     const PLATFORM_ALIASES = {
@@ -1053,6 +1058,9 @@
         xVid480: '≤ 480p',
         lblXSplit: '按分类建子文件夹',
         lblPinSplit: '按画板建子文件夹',
+        lblPinSaveMeta: '导出 Pin 索引 (pins.md)',
+        tipPinSaveMeta: '在账号文件夹生成 pins.md，记录每条 Pin 的标题、描述、所属画板、来源外链与本地文件链接。',
+        modalSourceLink: '来源外链:',
         advOpen: '▾ 收起高级设置',
         advClosed: '⚙ 高级设置',
         lblDryRun: '仅检查不下载 (Dry Run)',
@@ -1216,6 +1224,9 @@
         xVid480: '≤ 480p',
         lblXSplit: 'Sort into Subfolders',
         lblPinSplit: 'Sort by Board',
+        lblPinSaveMeta: 'Export Pin Index (pins.md)',
+        tipPinSaveMeta: 'Also write pins.md with titles, descriptions, board names, original source URLs, and local media links.',
+        modalSourceLink: 'Source URL:',
         advOpen: '▾ Hide Advanced',
         advClosed: '⚙ Advanced',
         lblDryRun: 'Dry Run (Check Only)',
@@ -1668,6 +1679,8 @@
 
       // Pinterest options
       $('#lblPinSplit').textContent = t.lblPinSplit;
+      $('#lblPinSaveMeta').textContent = t.lblPinSaveMeta;
+      $('#tipPinSaveMeta').title = t.tipPinSaveMeta;
 
       // Advanced
       $('#advToggleBtn').textContent = state.showAdv ? t.advOpen : t.advClosed;
@@ -2329,6 +2342,23 @@
         }
       }
 
+      if (post.source_url && /^https?:\/\//i.test(post.source_url)) {
+        const srcBar = document.createElement('div');
+        srcBar.className = 'modal-caption';
+        srcBar.style.cssText = 'padding:8px 12px;font-size:12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;';
+        const lbl = document.createElement('span');
+        lbl.style.color = '#94a3b8';
+        lbl.textContent = t.modalSourceLink;
+        const a = document.createElement('a');
+        a.href = post.source_url;
+        a.target = '_blank';
+        a.rel = 'noreferrer';
+        a.style.cssText = 'color:#60a5fa;word-break:break-all;';
+        a.textContent = post.source_url;
+        srcBar.append(lbl, a);
+        body.appendChild(srcBar);
+      }
+
       if (post.quoted_post && (post.quoted_post.text || post.quoted_post.author)) {
         const qBox = document.createElement('div');
         qBox.className = 'modal-quote-card';
@@ -2631,6 +2661,7 @@
         return {
           ...base,
           split_folders: $('#optPinSplit').checked,
+          save_metadata: $('#optPinSaveMeta').checked,
         };
       }
       return {

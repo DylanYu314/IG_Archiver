@@ -1,0 +1,136 @@
+{
+  "schema_version": 3,
+  "platform": "pinterest",
+  "username": "studio_pin_demo",
+  "archive_mode": "board",
+  "exported_at": "2026-12-31T22:00:00.000Z",
+  "post_count": 4,
+  "media_count": 5,
+  "posts": [
+    {
+      "shortcode": "100200300400",
+      "id": "100200300400",
+      "taken_at": 1735600000,
+      "owner_username": "studio_pin_demo",
+      "original_author": "studio_pin_demo",
+      "url": "https://www.pinterest.com/pin/100200300400/",
+      "source_url": "https://example.design/minimal-poster-2026",
+      "product_type": "pin",
+      "title": "Swiss Grid Typography Poster",
+      "text": "Clean Bauhaus grid layout with warm paper grain and high-contrast type.",
+      "caption": "Clean Bauhaus grid layout with warm paper grain and high-contrast type.",
+      "board_name": "Poster Design",
+      "collection_name": "Poster Design",
+      "collections": ["Poster Design"],
+      "board_id": "88001122",
+      "sources": ["pin", "board"],
+      "selected": true,
+      "media": [
+        {
+          "type": "image",
+          "url": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='900'%3E%3Crect width='600' height='900' fill='%231e293b'/%3E%3Crect x='60' y='80' width='480' height='480' fill='%23e11d48'/%3E%3Ctext x='60' y='660' fill='%23f8fafc' font-size='44' font-family='sans-serif' font-weight='bold'%3ESWISS GRID%3C/text%3E%3C/svg%3E",
+          "thumbnail_url": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='900'%3E%3Crect width='600' height='900' fill='%231e293b'/%3E%3Crect x='60' y='80' width='480' height='480' fill='%23e11d48'/%3E%3Ctext x='60' y='660' fill='%23f8fafc' font-size='44' font-family='sans-serif' font-weight='bold'%3ESWISS GRID%3C/text%3E%3C/svg%3E",
+          "width": 1200,
+          "height": 1800,
+          "selected": true
+        }
+      ]
+    },
+    {
+      "shortcode": "100200300401",
+      "id": "100200300401",
+      "taken_at": 1735513600,
+      "owner_username": "motion_lab",
+      "original_author": "motion_lab",
+      "url": "https://www.pinterest.com/pin/100200300401/",
+      "source_url": "https://example.design/kinetic-loop",
+      "product_type": "pin",
+      "title": "Kinetic Typography Reel",
+      "text": "Short looping 720p animation study.",
+      "caption": "Short looping 720p animation study.",
+      "board_name": "Motion & UI",
+      "collection_name": "Motion & UI",
+      "collections": ["Motion & UI"],
+      "board_id": "88001123",
+      "sources": ["pin", "board"],
+      "selected": true,
+      "media": [
+        {
+          "type": "video",
+          "url": "https://v1.pinimg.com/videos/mc/720p/aa/bb/cc/demo_loop.mp4",
+          "thumbnail_url": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='600'%3E%3Crect width='600' height='600' fill='%230f172a'/%3E%3Cpolygon points='240,180 240,420 430,300' fill='%2338bdf8'/%3E%3C/svg%3E",
+          "width": 720,
+          "height": 1280,
+          "quality_tier": "720p",
+          "selected": true
+        }
+      ]
+    },
+    {
+      "shortcode": "100200300402",
+      "id": "100200300402",
+      "taken_at": 1735427200,
+      "owner_username": "studio_pin_demo",
+      "original_author": "studio_pin_demo",
+      "url": "https://www.pinterest.com/pin/100200300402/",
+      "source_url": "",
+      "product_type": "pin",
+      "title": "Color Palette Idea Pin (2 Slides)",
+      "text": "Two-page color study story pin.",
+      "caption": "Two-page color study story pin.",
+      "board_name": "Poster Design",
+      "collection_name": "Poster Design",
+      "collections": ["Poster Design"],
+      "board_id": "88001122",
+      "sources": ["pin", "board"],
+      "selected": true,
+      "media": [
+        {
+          "type": "image",
+          "url": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='800'%3E%3Crect width='600' height='400' fill='%230ea5e9'/%3E%3Crect y='400' width='600' height='400' fill='%23f59e0b'/%3E%3C/svg%3E",
+          "thumbnail_url": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='800'%3E%3Crect width='600' height='400' fill='%230ea5e9'/%3E%3Crect y='400' width='600' height='400' fill='%23f59e0b'/%3E%3C/svg%3E",
+          "width": 1000,
+          "height": 1333,
+          "selected": true
+        },
+        {
+          "type": "image",
+          "url": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='800'%3E%3Crect width='600' height='400' fill='%2310b981'/%3E%3Crect y='400' width='600' height='400' fill='%236366f1'/%3E%3C/svg%3E",
+          "thumbnail_url": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='800'%3E%3Crect width='600' height='400' fill='%2310b981'/%3E%3Crect y='400' width='600' height='400' fill='%236366f1'/%3E%3C/svg%3E",
+          "width": 1000,
+          "height": 1333,
+          "selected": true
+        }
+      ]
+    },
+    {
+      "shortcode": "100200300403",
+      "id": "100200300403",
+      "taken_at": null,
+      "owner_username": "studio_pin_demo",
+      "original_author": "studio_pin_demo",
+      "url": "https://www.pinterest.com/pin/100200300403/",
+      "source_url": "https://example.org/ceramic-vase",
+      "product_type": "pin",
+      "title": "Unsorted Ceramic Reference",
+      "text": "Pin without a board assignment.",
+      "caption": "Pin without a board assignment.",
+      "board_name": "",
+      "collection_name": "",
+      "collections": [],
+      "board_id": "",
+      "sources": ["pin"],
+      "selected": true,
+      "media": [
+        {
+          "type": "image",
+          "url": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='600'%3E%3Crect width='600' height='600' fill='%23334155'/%3E%3Ccircle cx='300' cy='300' r='160' fill='%23fbbf24'/%3E%3C/svg%3E",
+          "thumbnail_url": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='600'%3E%3Crect width='600' height='600' fill='%23334155'/%3E%3Ccircle cx='300' cy='300' r='160' fill='%23fbbf24'/%3E%3C/svg%3E",
+          "width": 800,
+          "height": 800,
+          "selected": true
+        }
+      ]
+    }
+  ]
+}

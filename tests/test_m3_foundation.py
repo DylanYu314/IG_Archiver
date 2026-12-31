@@ -31,6 +31,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DOWNLOADER_DIR = REPO_ROOT / "downloader"
 PICKER_HTML = REPO_ROOT / "picker" / "index.html"
 SAMPLE_X_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "sample_x_manifest_v3.json"
+SAMPLE_PIN_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "sample_pinterest_manifest_v3.json"
 
 sys.path.insert(0, str(DOWNLOADER_DIR))
 import ig_download  # noqa: E402
@@ -303,18 +304,19 @@ class TestServeV3MultiPlatform(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             html = resp.read().decode("utf-8")
             self.assertIn("Media Manifest Hub", html)
-            self.assertIn("EXPECTED_HUB_VERSION = '3.1'", html)
+            self.assertIn("EXPECTED_HUB_VERSION = '3.2'", html)
 
         code, _, data = http_json(f"{self.base}/api/health")
         self.assertEqual(code, 200)
         self.assertTrue(data["ok"])
-        self.assertEqual(data["hub_version"], "3.1")
+        self.assertEqual(data["hub_version"], "3.2")
         self.assertTrue(data["supported_platforms"]["instagram"])
-        self.assertIn("x", data["supported_platforms"])
-        self.assertIn("pinterest", data["supported_platforms"])
+        self.assertTrue(data["supported_platforms"]["x"])
+        self.assertTrue(data["supported_platforms"]["pinterest"])
         script_names = {s["filename"] for s in data.get("userscripts", [])}
         self.assertIn("ig-archiver.user.js", script_names)
         self.assertIn("x-archiver.user.js", script_names)
+        self.assertIn("pinterest-archiver.user.js", script_names)
 
     def test_local_userscript_install_endpoint_and_security(self):
         with urllib.request.urlopen(f"{self.base}/userscript/x-archiver.user.js", timeout=5) as resp:
@@ -335,6 +337,9 @@ class TestServeV3MultiPlatform(unittest.TestCase):
             "https://x.com",
             "https://twitter.com",
             "https://www.pinterest.com",
+            "https://uk.pinterest.com",
+            "https://www.pinterest.co.uk",
+            "https://www.pinterest.jp",
         ):
             req = urllib.request.Request(
                 f"{self.base}/api/manifest",
@@ -345,14 +350,19 @@ class TestServeV3MultiPlatform(unittest.TestCase):
                 self.assertEqual(resp.status, 204)
                 self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), origin)
 
-        req_bad = urllib.request.Request(
-            f"{self.base}/api/manifest",
-            method="OPTIONS",
-            headers={"Origin": "https://evil.example.com"},
-        )
-        with self.assertRaises(urllib.error.HTTPError) as ctx:
-            urllib.request.urlopen(req_bad, timeout=5)
-        self.assertEqual(ctx.exception.code, 403)
+        for bad_origin in (
+            "https://evil.example.com",
+            "https://pinterest.com.evil.com",
+            "http://www.pinterest.com",
+        ):
+            req_bad = urllib.request.Request(
+                f"{self.base}/api/manifest",
+                method="OPTIONS",
+                headers={"Origin": bad_origin},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req_bad, timeout=5)
+            self.assertEqual(ctx.exception.code, 403)
 
     def test_multi_platform_manifests_and_labels(self):
         # 1. Legacy IG v2 manifest (no platform key -> defaults to instagram)
@@ -702,7 +712,27 @@ if (exp.postMatchesTab({{ is_repost: true, media: [{{ type: 'image', url: 'x' }}
   throw new Error('Repost with media must NOT appear in Own Media tab');
 }}
 
-console.log('NODE_HARNESS_OK', JSON.stringify({{ i18nKeys: zhKeys.length, xSelection: sel }}));
+// Verify Pinterest fixture loads cleanly, filters by board, renders modal source_url, and collects options
+const pinFixture = JSON.parse(fs.readFileSync({json.dumps(str(SAMPLE_PIN_FIXTURE))}, 'utf8'));
+exp.loadManifestObject(pinFixture);
+if (exp.state.platform !== 'pinterest') throw new Error('Loaded Pinterest manifest platform mismatch');
+const pinSel = exp.countSelection();
+if (pinSel.totPosts !== 4 || pinSel.totFiles !== 5) {{
+  throw new Error('Unexpected Pinterest selection count: ' + JSON.stringify(pinSel));
+}}
+exp.state.tab = 'board';
+if (exp.getVisiblePosts().length !== 3) throw new Error('Pinterest board tab filter failed');
+exp.state.tab = 'all';
+exp.state.collectionFilter = 'Poster Design';
+if (exp.getVisiblePosts().length !== 2) throw new Error('Pinterest board dropdown filter failed');
+exp.state.collectionFilter = 'all';
+exp.openModal(pinFixture.posts[0]);
+const pinOpts = exp.collectDownloadOptions();
+if (!('split_folders' in pinOpts) || !('save_metadata' in pinOpts)) {{
+  throw new Error('collectDownloadOptions missing Pinterest fields: ' + JSON.stringify(pinOpts));
+}}
+
+console.log('NODE_HARNESS_OK', JSON.stringify({{ i18nKeys: zhKeys.length, xSelection: sel, pinSelection: pinSel }}));
 """,
                 encoding="utf-8",
             )

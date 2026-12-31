@@ -2,7 +2,7 @@
 
 # 📦 Media Manifest Archiver
 
-**Local-first social media archiving for Instagram & X / Twitter (Pinterest next): capture in your real browser → pick visually in a local Control Hub → archive in full quality.**
+**Local-first social media archiving for Instagram, X / Twitter & Pinterest: capture in your real browser → pick visually in a local Control Hub → archive in full quality.**
 
 ![Bilingual](https://img.shields.io/badge/UI-EN%20%7C%20中文-blue?style=flat-square)
 ![Local First](https://img.shields.io/badge/Privacy-100%25%20Local-success?style=flat-square)
@@ -23,12 +23,13 @@
 Instead of sending links or cookies to a third-party website (or logging into an embedded browser), this toolkit keeps capture inside your everyday browser and runs everything else locally on `127.0.0.1:18765`:
 
 ```text
-  [1] Capture (Real Browser)               [2] Pick & Configure (Local Hub)         [3] Archive (Local Engines)
-  userscript/ig-archiver.user.js (IG)  →   http://127.0.0.1:18765 (serve.py)   →   downloader/ig_download.py (IG/)
-  userscript/x-archiver.user.js  (X)       • Multi-platform visual Hub UI           downloader/x_download.py  (X/)
-  • Passive GraphQL/REST capture           • Per-slide & per-category filters       • Concurrent CDN + yt-dlp/ffmpeg
-  • IndexedDB + 429 circuit breaker        • Persistent background jobs & retry     • Disk-truth dedup & resume
-  • One-click "Send to Hub"                • Local userscript 1-click installer     • Markdown + offline HTML reader
+  [1] Capture (Real Browser)                     [2] Pick & Configure (Local Hub)         [3] Archive (Local Engines)
+  userscript/ig-archiver.user.js        (IG)  →  http://127.0.0.1:18765 (serve.py)   →   downloader/ig_download.py        (IG/)
+  userscript/x-archiver.user.js         (X)      • Multi-platform visual Hub UI           downloader/x_download.py         (X/)
+  userscript/pinterest-archiver.user.js (Pin)    • Per-slide & per-board filters          downloader/pinterest_download.py (Pinterest/)
+  • Passive GraphQL/Resource capture             • Persistent background jobs & retry     • Concurrent CDN + yt-dlp/ffmpeg
+  • IndexedDB + 429 circuit breaker              • Local userscript 1-click installer     • Disk-truth dedup & resume
+  • One-click "Send to Hub"                      • Offline JSON import/export fallback    • Markdown + offline HTML reader
 ```
 
 | Component | Purpose | Requirements |
@@ -36,10 +37,12 @@ Instead of sending links or cookies to a third-party website (or logging into an
 | **`start.bat` / `start.sh`** | Environment checker & one-click Local Control Hub launcher | Windows / macOS / Linux |
 | **`userscript/ig-archiver.user.js`** | Instagram Profile (`Posts/Reels/Tagged/Stories`) & isolated `Saves` capture (`v2.12.1`) | Desktop browser + Tampermonkey |
 | **`userscript/x-archiver.user.js`** | X / Twitter Profile (`Posts/Replies/Reposts/Articles/Media`) & `History` (`Bookmarks`/`Likes`) capture (`v1.3.0`) | Desktop browser + Tampermonkey |
-| **`downloader/serve.py`** | Local-only (`127.0.0.1:18765`) multi-platform Hub server (`v3.1`, stdlib only) | Python 3.10+ |
+| **`userscript/pinterest-archiver.user.js`** | Pinterest `Current Board` (strictly isolated per board) & `Profile` (`Unorganized/All Pins`, `All Boards`, `Created`) capture (`v1.1.0`) | Desktop browser + Tampermonkey |
+| **`downloader/serve.py`** | Local-only (`127.0.0.1:18765`) multi-platform Hub server (`v3.2`, stdlib only) | Python 3.10+ |
 | **`picker/index.html`** | Multi-platform Control Hub UI (also works offline via file drag-and-drop) | Any modern browser |
 | **`downloader/ig_download.py`** | Instagram concurrent CDN + `yt-dlp`/`ffmpeg` engine + `captions.md` (`downloader/IG/<user>/`) | Python 3.10+ (`yt-dlp` & `ffmpeg` for 1080p HD) |
 | **`downloader/x_download.py`** | X / Twitter multi-res media + `timeline.md` + Grid/Timeline offline `timeline.html` + X Articles reader (`downloader/X/<user>/`) | Python 3.10+ (optional `yt-dlp` for livestreams) |
+| **`downloader/pinterest_download.py`** | Pinterest `originals` HD images + video pins + per-board sorting + `pins.md` index (`downloader/Pinterest/<user>/`) | Python 3.10+ (optional `yt-dlp` for HLS video pins) |
 
 ---
 
@@ -57,6 +60,7 @@ Instead of sending links or cookies to a third-party website (or logging into an
 
 [![Install IG Userscript](https://img.shields.io/badge/Tampermonkey-Install%20IG%20Script-00485B?style=for-the-badge&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js)
 [![Install X Userscript](https://img.shields.io/badge/Tampermonkey-Install%20X%20Script-0284c7?style=for-the-badge&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/x-archiver.user.js)
+[![Install Pinterest Userscript](https://img.shields.io/badge/Tampermonkey-Install%20Pinterest%20Script-e11d48?style=for-the-badge&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/pinterest-archiver.user.js)
 
 > [!TIP]
 > **Local instant install/update (no GitHub push needed):** When the Local Control Hub (`start.bat` / `start.sh`) is running, click **`🧩 Install/Update Script...`** in the Hub header (or on the welcome screen) to install/update directly from your local `userscript/*.user.js` files.
@@ -117,6 +121,12 @@ Your browser opens **`http://127.0.0.1:18765/`** showing `Python`, `yt-dlp`, and
    * **Quoted media:** Media inside quoted posts is captured cleanly with a `Quoted Media` tag and never pollutes your own-media count.
 2. **Bookmarks & Likes (Card 2):** Open **`History`** in X's left sidebar (`x.com/i/history` for **Bookmarks**, `x.com/i/history/likes` for **Likes**; legacy `/i/bookmarks` is also supported) → click **`1. Fetch Bookmarks`** / **`1. Fetch Likes`** → **`2. Send to Hub`**.
 
+#### 📌 Pinterest (`pinterest.com/<username>/<board>/` or `/<username>/_saved/`)
+1. **Current Board (Card 1):** Open any specific board (or board section) → scroll slightly if prompted to capture its resource template → click **`1. Fetch Board`** → **`2. Send to Hub`**.
+   * Multiple boards stay strictly isolated in separate buckets; choose **Current Board** or **All Cached Boards** before sending.
+   * Promoted/ad pins are automatically filtered out; multi-page Story/Idea Pins and direct MP4 Video Pins are extracted alongside `originals` full-resolution images.
+2. **Profile Pins (Card 2):** Open any user profile (`/<username>/_saved/` or `/<username>/_created/`) → scroll slightly → click **`1. Fetch Profile`** → **`2. Send to Hub`**.
+
 ### 3. Pick & Archive in the Hub
 * **Instagram** (`downloader/IG/<username>/`): expanded per-slide carousel picking, `Prefer 1080p HD Video`, `Sort into Subfolders` (`posts/`, `reels/`, `tagged/`, `saved/<collection>/`, `stories/`), and `Export Captions (captions.md)`.
 * **X / Twitter** (`downloader/X/<username>/`):
@@ -124,6 +134,7 @@ Your browser opens **`http://127.0.0.1:18765/`** showing `Python`, `yt-dlp`, and
   * Choose **Export Mode** (`Posts + Offline HTML Reader` / `Posts + Markdown` / `Media Only`), **Image Size** (`orig` / `large` / `medium`), **Video Quality** (`Best` / `≤720p` / `≤480p`), and **Sort into Subfolders** (`posts/`, `replies/`, `reposts/`, `quotes/`, `livestreams/`, `articles/`, `bookmarks/`, `likes/`).
   * **Offline `timeline.html` reader:** Dual **Grid View** (with fullscreen lightbox & keyboard navigation) ↔ **Timeline View** (preserving natural aspect ratios), category filters, month jump dropdown, and instant search.
   * **Offline X Articles:** Each article is saved in `articles/YYYY-MM-DD_<id>_<title>/` with `article.md`, `index.html`, and `./assets/`.
+* **Pinterest** (`downloader/Pinterest/<username>/`): filter by board dropdown or image/video type, preview original source links in the modal, `Sort by Board` (`<Board Name>/` or `unsorted/`), and `Export Pin Index (pins.md)`.
 
 ---
 
@@ -138,10 +149,13 @@ python ig_download.py "username_manifest.json" --split-folders --save-captions
 
 # X / Twitter
 python x_download.py "x_username_manifest.json" --export-mode html --image-size orig --video-quality best --split-folders
+
+# Pinterest
+python pinterest_download.py "pinterest_username_board_manifest.json" --split-folders --save-metadata
 ```
 
 <details>
-<summary><b>🎛️ CLI Flags Reference (ig_download.py & x_download.py)</b></summary>
+<summary><b>🎛️ CLI Flags Reference (ig_download.py, x_download.py & pinterest_download.py)</b></summary>
 
 **Instagram (`ig_download.py`):**
 | Flag | Default | Description |
@@ -163,6 +177,14 @@ python x_download.py "x_username_manifest.json" --export-mode html --image-size 
 | `--split-folders` | off | Sort into `posts/`, `replies/`, `reposts/`, `quotes/`, `livestreams/`, `articles/`, `bookmarks/`, `likes/` |
 | `--dry-run` / `--force` / `--only-codes` | off | Preview, force overwrite, or retry specific tweet IDs |
 | `--workers N` / `--out-dir PATH` | `6` / default | Concurrency and optional custom output directory |
+
+**Pinterest (`pinterest_download.py`):**
+| Flag | Default | Description |
+| :--- | :---: | :--- |
+| `--split-folders` | off | Sort downloads into `<Board Name>/` subfolders (`unsorted/` fallback) |
+| `--save-metadata` | off | Write `pins.md` index with titles, descriptions, board names, source links & local links |
+| `--dry-run` / `--force` / `--only-codes` | off | Preview, force overwrite, or retry specific Pin IDs |
+| `--workers N` / `--out-dir PATH` | `6` / default | Concurrency and optional custom output directory (`downloader/Pinterest/<user>/`) |
 
 </details>
 
@@ -217,13 +239,15 @@ IG_Archiver/
 ├── start.sh                         # macOS/Linux env check & Hub launcher
 ├── userscript/
 │   ├── ig-archiver.user.js          # Instagram capture (v2.12.1)
-│   └── x-archiver.user.js           # X / Twitter capture (v1.3.0)
+│   ├── x-archiver.user.js           # X / Twitter capture (v1.3.0)
+│   └── pinterest-archiver.user.js   # Pinterest capture (v1.1.0)
 ├── picker/
 │   └── index.html                   # Multi-platform Local Control Hub & offline picker
 ├── downloader/
-│   ├── serve.py                     # Local-only (127.0.0.1) Hub server (v3.1, stdlib only)
+│   ├── serve.py                     # Local-only (127.0.0.1) Hub server (v3.2, stdlib only)
 │   ├── ig_download.py               # Instagram CDN + yt-dlp engine -> downloader/IG/<user>/
-│   └── x_download.py                # X / Twitter media + MD/HTML archiver -> downloader/X/<user>/
+│   ├── x_download.py                # X / Twitter media + MD/HTML archiver -> downloader/X/<user>/
+│   └── pinterest_download.py        # Pinterest originals + video + pins.md -> downloader/Pinterest/<user>/
 ├── tests/                           # Automated unit & integration test suite + fixtures
 ├── ROADMAP.md                       # Milestone plan (M0 → M4)
 └── LICENSE                          # MIT

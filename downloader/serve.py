@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-HUB_VERSION = "3.1"
+HUB_VERSION = "3.2"
 DOWNLOADER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = DOWNLOADER_DIR.parent
 PICKER_HTML = REPO_ROOT / "picker" / "index.html"
@@ -273,6 +273,8 @@ def build_downloader_cmd(
     elif plat == "pinterest":
         if opts.get("split_folders", True):
             cmd.append("--split-folders")
+        if opts.get("save_metadata"):
+            cmd.append("--save-metadata")
         if opts.get("dry_run"):
             cmd.append("--dry-run")
         if opts.get("force"):
@@ -456,6 +458,12 @@ def serialize_job_meta(jid: str, j: dict) -> dict:
     }
 
 
+PINTEREST_ORIGIN_RE = re.compile(
+    r"^https://(?:www|[a-z]{2})\.pinterest\.(?:com|co\.uk|jp|ca|de|fr|com\.au|es|it|kr|com\.mx|at|ch|nl|se|dk|ie|nz|pt|ph|cl|co)$",
+    re.IGNORECASE,
+)
+
+
 def build_handler(port: int):
     local_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
     capture_origins = local_origins | {
@@ -464,6 +472,9 @@ def build_handler(port: int):
         "https://twitter.com",
         "https://www.pinterest.com",
     }
+
+    def is_allowed_capture_origin(origin: str) -> bool:
+        return origin in capture_origins or bool(PINTEREST_ORIGIN_RE.match(origin))
 
     class HubHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -483,11 +494,12 @@ def build_handler(port: int):
         def _send_json(self, code: int, payload: dict, allow_capture: bool = False):
             raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             origin = self._origin()
-            allowed = (
-                origin
-                if origin in (capture_origins if allow_capture else local_origins)
-                else ""
+            is_ok = (
+                is_allowed_capture_origin(origin)
+                if allow_capture
+                else (origin in local_origins)
             )
+            allowed = origin if is_ok else ""
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
@@ -511,7 +523,7 @@ def build_handler(port: int):
 
         def do_OPTIONS(self):
             origin = self._origin()
-            if origin and origin not in capture_origins:
+            if origin and not is_allowed_capture_origin(origin):
                 self.send_response(403)
                 self.end_headers()
                 return
@@ -638,7 +650,7 @@ def build_handler(port: int):
             origin = self._origin()
 
             if path == "/api/manifest":
-                if origin and origin not in capture_origins:
+                if origin and not is_allowed_capture_origin(origin):
                     self._send_json(403, {"ok": False, "error": "Forbidden origin"})
                     return
                 data = self._read_json_body()

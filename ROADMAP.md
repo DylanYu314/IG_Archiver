@@ -29,26 +29,25 @@ Instead of embedding a brand-new browser inside a desktop app (which forces re-l
 | **M2.5 — IG Saves, Captions & Hub Reliability** | ✅ Done | Two-card sliding UI (`Profile` ↔ `Saves`, `v2.12.1`) + physically isolated `savedBuckets` + `saved/<collection>/` sorting + `@author` naming + `captions.md` export + persistent background jobs (`serve.py v2.7`) + terminal log echo + 1-click Retry Failed + actionable error diagnostics + disk-truth `.ytdlp_index.json` deduplication + transparent IG count-gap notice | Archive personal collections cleanly without folder contamination; delete & re-download reliably; monitor/retry concurrent background jobs |
 | **M3.1 — Multi-Platform Foundation** | ✅ Done | Schema v3 (`platform`, `blocks`, `variants`, `from_quote`, `media_kind`) + `serve.py v3.1` multi-platform routing, CORS, port-conflict guard & `/userscript/*.user.js` local 1-click installer + unified `downloader/IG/`, `downloader/X/`, `downloader/Pinterest/` folders + adaptive Hub UI + automated `unittest` + Node test suite | One unified Hub ready for multiple platforms; instant local userscript updates without pushing to GitHub; zero IG regression |
 | **M3.2 — X / Twitter Full Archiver** | ✅ Done | `x-archiver.user.js v1.3.0` (strict owner filtering, mutually-exclusive `Posts / Replies / Reposts / Articles`, `Photos / Videos / Live` filters, quoted-post media extraction, automatic full X Article hydration via `withArticleRichContentState`, 2026 `History` `Bookmarks` & `Likes` support) + `x_download.py` (multi-res media, `timeline.md`, dual **Grid + Timeline** offline `timeline.html` with lightbox & natural aspect ratios, per-article `article.md` + `index.html` + `./assets/`) | Clean, accurate X archiving with zero foreign-tweet pollution, full offline Article reading, and Grid+Timeline browsing for large accounts |
-| **M3.3 — Pinterest Archiver** | 🚧 **Next** | `userscript/pinterest-archiver.user.js` + `downloader/pinterest_download.py`: capture profiles & boards, extract `originals` highest-res image/video URLs, sort into `downloader/Pinterest/<user>/<board>/` | Complete the 3-platform M3 suite inside the same Hub |
-| **M4 — Desktop App + Store Extension** | 📋 Planned | Package the Hub into a lightweight desktop app (**Tauri**) + wrap capture modules into a minimal **MV3 browser extension** published on official extension stores (**Edge Add-ons**, **Firefox AMO**, **Chrome Web Store**) while keeping **GitHub open-source** | **Zero Tampermonkey, zero terminal, store auto-updates, real browser login state** |
+| **M3.3 — Pinterest Archiver** | ✅ Done | `pinterest-archiver.user.js v1.1.0` (two-card `Current Board` ↔ `Profile` UI, GET/POST `/resource/*` sniffing & bookmark replay for `BoardFeedResource`, `ApiResource`, `BoardlessPinsResource`, `BoardsResource`, `UserActivityPinsResource`, `originals` HD extraction, MP4/HLS Video Pins & Story/Carousel Pins, accurate ad filtering, transparent count audit, strict per-board isolation) + `pinterest_download.py` (smart CDN fallback, per-board folders, `pins.md` metadata index) + `serve.py v3.2` regional Pinterest CORS | Complete 3-platform M3 suite (Instagram + X + Pinterest) inside one unified Local Control Hub |
+| **M4 — Desktop App + Store Extension** | 🚧 **Next** | Package the Hub into a lightweight desktop app (**Tauri**) + wrap capture modules into a minimal **MV3 browser extension** published on official extension stores (**Edge Add-ons**, **Firefox AMO**, **Chrome Web Store**) while keeping **GitHub open-source** | **Zero Tampermonkey, zero terminal, store auto-updates, real browser login state** |
 
 ---
 
-## 🧩 Platform Feature Matrix (Current → M3.3)
+## 🧩 Platform Feature Matrix (M3 Complete ✅)
 
 | Platform | Status | Target Content | Export Modes & Filters |
 | :--- | :---: | :--- | :--- |
 | **Instagram** | ✅ Shipped (M2.5 / M3.1) | Profiles (`Posts`, `Reels`, `Tagged`, `Stories`) + **Personal Saved Collections** | Media-only or media + `captions.md`; expanded per-slide carousel picking; `downloader/IG/<user>/` subfolder sorting; disk-truth dedup & 1-click retry |
 | **X / Twitter** | ✅ Shipped (M3.2) | Profiles (`Posts`, `Replies`, `Reposts`, **Articles**, `Photos / Videos / Livestreams`) + **History (`Bookmarks` & `Likes`)** | • **Export mode:** Media-only, Markdown (`timeline.md` + `article.md`), or offline **Grid + Timeline `timeline.html`** & per-article `index.html` reader<br>• **Filters:** Mutually-exclusive category tabs, strict owner filter, quoted-media extraction (`quotes/`), photo/video/live filters<br>• **Resolution:** Image size (`orig` / `large` / `medium`) and MP4 video tier (Best / `≤720p` / `≤480p`) |
-| **Pinterest** | 🚧 Next (M3.3) | Profiles & Public/Personal Boards | Highest-resolution `originals` images/videos; sort into `downloader/Pinterest/<user>/<board>/` |
+| **Pinterest** | ✅ Shipped (M3.3) | **Boards / Board Sections** & **Profile Pins (`_saved` / `_created`)** | Highest-resolution `originals` images (with `.png`/`.webp` CDN fallback), direct MP4 & HLS Video Pins, multi-page Story/Idea Pins, automatic ad filtering, per-board sorting into `downloader/Pinterest/<user>/<board>/`, and `pins.md` metadata index |
 
 ---
 
 ## 🛠️ Required Tools by Milestone
 
-* **M1–M3.2 (Shipped):** GitHub Raw URLs + local `/userscript/` installer, `start.bat`/`start.sh`, Python 3.10+ stdlib (`http.server`, `threading`, `subprocess`), HTML/CSS/JS Hub UI & offline readers, `yt-dlp` + `ffmpeg`, Python `unittest` + Node verification harness.
-* **M3.3 (Next):** Pinterest capture userscript (pure JS modular core) + `pinterest_download.py` (Python stdlib, disk-truth dedup + `[HUB_SUMMARY]`).
-* **M4 (Desktop App + Extension):**
+* **M1–M3.3 (Shipped):** GitHub Raw URLs + local `/userscript/` installer, `start.bat`/`start.sh`, Python 3.10+ stdlib (`http.server`, `threading`, `subprocess`), HTML/CSS/JS Hub UI & offline readers, `yt-dlp` + `ffmpeg`, Python `unittest` + Node verification harness.
+* **M4 (Next — Desktop App + Extension):**
   * **Browser Extension (MV3):** Same real browser session, clean `MAIN`-world injection, no Tampermonkey CSP prompts. Neutral store branding (no platform trademarks) + strict minimal permissions (`127.0.0.1` + supported domains only).
   * **Desktop Shell:** **Tauri** (small binary using OS WebView) or **Electron**.
   * **Distribution:** Dual release — **Open-source GitHub repo + Releases** (with build scripts for both userscript & extension) alongside **official store listings** (Edge, Firefox, Chrome).
