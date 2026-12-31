@@ -407,6 +407,38 @@
       border-radius: 8px;
       background: #000;
     }
+    .modal-caption {
+      width: 100%;
+      background: #11141c;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 13px;
+      color: #e2e8f0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      line-height: 1.5;
+    }
+    .meta .sub-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      color: #93c5fd;
+      font-size: 11px;
+    }
+    .col-chip {
+      background: rgba(139, 92, 246, 0.22);
+      border: 1px solid rgba(139, 92, 246, 0.45);
+      color: #ddd6fe;
+      padding: 0 5px;
+      border-radius: 5px;
+      font-size: 10px;
+      max-width: 110px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
   </style>
 </head>
 <body>
@@ -437,7 +469,11 @@
       <button class="tab" data-tab="post" id="tabPost"></button>
       <button class="tab" data-tab="reel" id="tabReel"></button>
       <button class="tab" data-tab="tagged" id="tabTagged"></button>
+      <button class="tab" data-tab="saved" id="tabSaved"></button>
       <button class="tab" data-tab="story" id="tabStory"></button>
+      <select id="collectionFilter" style="display:none">
+        <option value="all"></option>
+      </select>
       <select id="typeFilter">
         <option value="all"></option>
         <option value="image"></option>
@@ -469,6 +505,12 @@
         <input type="checkbox" id="optSplit" />
         <span id="lblSplit"></span>
         <span class="tip" id="tipSplit">?</span>
+      </label>
+
+      <label class="opt-item">
+        <input type="checkbox" id="optSaveCaptions" />
+        <span id="lblSaveCaptions"></span>
+        <span class="tip" id="tipSaveCaptions">?</span>
       </label>
 
       <button id="advToggleBtn" class="ghost" type="button"></button>
@@ -557,7 +599,9 @@
         tabPost: '帖子',
         tabReel: '视频',
         tabTagged: '被标记',
+        tabSaved: '收藏',
         tabStory: '快拍',
+        colAll: '全部合集',
         optAll: '所有类型',
         optImage: '仅单图',
         optVideo: '仅视频',
@@ -565,14 +609,16 @@
         optMissing: '需高清补全的视频',
         viewExpanded: '展开多图单选：开',
         viewCollapsed: '按帖子折叠显示',
-        searchPh: '搜索编号 / 用户名...',
+        searchPh: '搜索编号 / 作者 / 文案 / 合集...',
         selectVisible: '全选当前',
         invertVisible: '反选',
         clearVisible: '全不选',
         lblPreferYtdlp: '优先 1080p 高清视频',
         tipPreferYtdlp: '开启后会通过 yt-dlp + ffmpeg 合并下载 1080p 原画视频（速度稍慢但画质更高）。',
         lblSplit: '按分类建子文件夹',
-        tipSplit: '在账号文件夹里自动分出 reels / tagged / stories 子目录。',
+        tipSplit: '在账号文件夹里自动分出 posts / reels / tagged / saved/<合集> / stories 子目录。',
+        lblSaveCaptions: '同时导出文案 (captions.md)',
+        tipSaveCaptions: '在账号文件夹生成 captions.md，保存每条帖子的文字、原作者、合集与本地文件链接。',
         advOpen: '▾ 收起高级设置',
         advClosed: '⚙ 高级设置',
         lblDryRun: '仅检查不下载 (Dry Run)',
@@ -638,7 +684,9 @@
         tabPost: 'Posts',
         tabReel: 'Reels',
         tabTagged: 'Tagged',
+        tabSaved: 'Saved',
         tabStory: 'Stories',
+        colAll: 'All collections',
         optAll: 'All types',
         optImage: 'Single photo',
         optVideo: 'Video',
@@ -646,14 +694,16 @@
         optMissing: 'HD Video Queue',
         viewExpanded: 'Expand Carousels: ON',
         viewCollapsed: 'Grouped by Post',
-        searchPh: 'Search shortcode / user...',
+        searchPh: 'Search code / author / caption...',
         selectVisible: 'Select Shown',
         invertVisible: 'Invert',
         clearVisible: 'Unselect Shown',
         lblPreferYtdlp: 'Prefer 1080p HD Video',
         tipPreferYtdlp: 'Fetch 1080p DASH videos via yt-dlp + ffmpeg instead of 720p Embed MP4s.',
         lblSplit: 'Sort into Subfolders',
-        tipSplit: 'Automatically organize into reels / tagged / stories subfolders.',
+        tipSplit: 'Automatically organize into posts / reels / tagged / saved/<collection> / stories subfolders.',
+        lblSaveCaptions: 'Export Captions (captions.md)',
+        tipSaveCaptions: 'Also write captions.md with post text, author, collection, and local media links.',
         advOpen: '▾ Hide Advanced',
         advClosed: '⚙ Advanced',
         lblDryRun: 'Dry Run (Check Only)',
@@ -720,6 +770,7 @@
       manifest: null,
       tab: 'all',
       typeFilter: 'all',
+      collectionFilter: 'all',
       search: '',
       expandCarousels: true, // Default ON: multi-item posts shown adjacent with shared group banner!
       showAdv: false,
@@ -834,7 +885,9 @@
       $('#tabPost').textContent = t.tabPost;
       $('#tabReel').textContent = t.tabReel;
       $('#tabTagged').textContent = t.tabTagged;
+      $('#tabSaved').textContent = t.tabSaved;
       $('#tabStory').textContent = t.tabStory;
+      refreshCollectionFilter();
 
       const opts = $('#typeFilter').options;
       opts[0].textContent = t.optAll;
@@ -855,6 +908,8 @@
       $('#tipPreferYtdlp').title = t.tipPreferYtdlp;
       $('#lblSplit').textContent = t.lblSplit;
       $('#tipSplit').title = t.tipSplit;
+      $('#lblSaveCaptions').textContent = t.lblSaveCaptions;
+      $('#tipSaveCaptions').title = t.tipSaveCaptions;
       $('#advToggleBtn').textContent = state.showAdv ? t.advOpen : t.advClosed;
 
       $('#lblDryRun').textContent = t.lblDryRun;
@@ -895,18 +950,53 @@
     const hasVideo = (p) => (p.media || []).some((m) => m.type === 'video');
     const hasMissingVideo = (p) => (p.media || []).some((m) => m.missing_url);
 
+    function refreshCollectionFilter() {
+      const sel = $('#collectionFilter');
+      if (!sel) return;
+      const t = getT();
+      const cols = new Set();
+      for (const p of state.manifest?.posts || []) {
+        for (const c of p.collections || []) if (c) cols.add(c);
+        if (p.collection_name) cols.add(p.collection_name);
+      }
+      if (cols.size === 0) {
+        sel.style.display = 'none';
+        state.collectionFilter = 'all';
+        return;
+      }
+      const prev = state.collectionFilter;
+      sel.innerHTML = '';
+      const allOpt = document.createElement('option');
+      allOpt.value = 'all';
+      allOpt.textContent = `${t.colAll} (${cols.size})`;
+      sel.appendChild(allOpt);
+      for (const c of Array.from(cols).sort()) {
+        const o = document.createElement('option');
+        o.value = c;
+        o.textContent = `📁 ${c}`;
+        sel.appendChild(o);
+      }
+      sel.value = cols.has(prev) ? prev : 'all';
+      state.collectionFilter = sel.value;
+      sel.style.display = 'inline-block';
+    }
+
     function getVisiblePosts() {
       if (!state.manifest) return [];
       const q = state.search.trim().toLowerCase();
       return state.manifest.posts.filter((p) => {
         const sources = p.sources || ['post'];
         if (state.tab !== 'all' && !sources.includes(state.tab)) return false;
+        if (state.collectionFilter !== 'all') {
+          const pCols = p.collections && p.collections.length ? p.collections : (p.collection_name ? [p.collection_name] : []);
+          if (!pCols.includes(state.collectionFilter)) return false;
+        }
         if (state.typeFilter === 'image' && (isCarousel(p) || hasVideo(p))) return false;
         if (state.typeFilter === 'video' && !hasVideo(p)) return false;
         if (state.typeFilter === 'carousel' && !isCarousel(p)) return false;
         if (state.typeFilter === 'missing' && !hasMissingVideo(p)) return false;
         if (q) {
-          const hay = `${p.shortcode} ${p.owner_username || ''}`.toLowerCase();
+          const hay = `${p.shortcode} ${p.owner_username || ''} ${p.collection_name || ''} ${p.caption || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -946,6 +1036,8 @@
         }
       }
       state.manifest = data;
+      state.collectionFilter = 'all';
+      refreshCollectionFilter();
       dropzone.style.display = 'none';
       controls.style.display = 'flex';
       if (state.hubMode) downloadPanel.classList.add('visible');
@@ -1029,10 +1121,30 @@
 
       const meta = document.createElement('div');
       meta.className = 'meta';
-      meta.innerHTML = `
-        <span class="code">${p.shortcode}</span>
-        <span class="date">${fmtDate(p.taken_at)}${p.taken_at_source === 'pk_estimated' ? t.estSuffix : ''}</span>
-      `;
+      const showOwner = p.owner_username && p.owner_username.toLowerCase() !== (state.manifest?.username || '').toLowerCase();
+      if (showOwner || p.collection_name) {
+        const sub = document.createElement('div');
+        sub.className = 'sub-row';
+        const ownSpan = document.createElement('span');
+        ownSpan.textContent = showOwner ? `@${p.owner_username}` : '';
+        sub.appendChild(ownSpan);
+        if (p.collection_name) {
+          const chip = document.createElement('span');
+          chip.className = 'col-chip';
+          chip.title = p.collection_name;
+          chip.textContent = p.collection_name;
+          sub.appendChild(chip);
+        }
+        meta.appendChild(sub);
+      }
+      const codeSpan = document.createElement('span');
+      codeSpan.className = 'code';
+      codeSpan.textContent = p.shortcode;
+      const dateSpan = document.createElement('span');
+      dateSpan.className = 'date';
+      dateSpan.textContent = `${fmtDate(p.taken_at)}${p.taken_at_source === 'pk_estimated' ? t.estSuffix : ''}`;
+      if (p.caption) meta.title = p.caption.slice(0, 300);
+      meta.append(codeSpan, dateSpan);
 
       card.append(wrap, meta);
       return card;
@@ -1098,10 +1210,30 @@
 
       const meta = document.createElement('div');
       meta.className = 'meta';
-      meta.innerHTML = `
-        <span class="code">${p.shortcode}</span>
-        <span class="date">${fmtDate(p.taken_at)}${p.taken_at_source === 'pk_estimated' ? t.estSuffix : ''}</span>
-      `;
+      const showOwner = p.owner_username && p.owner_username.toLowerCase() !== (state.manifest?.username || '').toLowerCase();
+      if (showOwner || p.collection_name) {
+        const sub = document.createElement('div');
+        sub.className = 'sub-row';
+        const ownSpan = document.createElement('span');
+        ownSpan.textContent = showOwner ? `@${p.owner_username}` : '';
+        sub.appendChild(ownSpan);
+        if (p.collection_name) {
+          const chip = document.createElement('span');
+          chip.className = 'col-chip';
+          chip.title = p.collection_name;
+          chip.textContent = p.collection_name;
+          sub.appendChild(chip);
+        }
+        meta.appendChild(sub);
+      }
+      const codeSpan = document.createElement('span');
+      codeSpan.className = 'code';
+      codeSpan.textContent = p.shortcode;
+      const dateSpan = document.createElement('span');
+      dateSpan.className = 'date';
+      dateSpan.textContent = `${fmtDate(p.taken_at)}${p.taken_at_source === 'pk_estimated' ? t.estSuffix : ''}`;
+      if (p.caption) meta.title = p.caption.slice(0, 300);
+      meta.append(codeSpan, dateSpan);
 
       card.append(wrap, meta);
       return card;
@@ -1137,6 +1269,12 @@
       const t = getT();
       const body = $('#modalBody');
       body.innerHTML = '';
+      if (post.caption) {
+        const capEl = document.createElement('div');
+        capEl.className = 'modal-caption';
+        capEl.textContent = post.caption;
+        body.appendChild(capEl);
+      }
       const media = post.media || [];
 
       media.forEach((m, idx) => {
@@ -1274,6 +1412,7 @@
         only: $('#optOnly').value,
         prefer_ytdlp_video: $('#optPreferYtdlp').checked,
         split_folders: $('#optSplit').checked,
+        save_captions: $('#optSaveCaptions').checked,
         dry_run: $('#optDryRun').checked,
         reel_batch: parseInt($('#optReelBatch').value, 10) || 0,
         cookies_from_browser: $('#optCookies').value,
@@ -1400,6 +1539,7 @@
     $('#modalClose').onclick = () => $('#modal').classList.remove('open');
     $('#modal').onclick = (e) => { if (e.target.id === 'modal') $('#modal').classList.remove('open'); };
     $('#typeFilter').onchange = (e) => { state.typeFilter = e.target.value; renderGrid(); };
+    $('#collectionFilter').onchange = (e) => { state.collectionFilter = e.target.value; renderGrid(); };
     $('#searchInput').oninput = (e) => { state.search = e.target.value; renderGrid(); };
 
     document.querySelectorAll('button.tab').forEach((btn) => {

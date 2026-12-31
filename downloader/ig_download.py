@@ -24,6 +24,7 @@ import email.utils
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -54,7 +55,8 @@ I18N = {
         "arg_manifest": "油猴导出的 manifest.json 路径",
         "arg_only": "只跑哪一部分",
         "arg_workers": "CDN 直链并发数（默认 6）",
-        "arg_split": "按 posts/reels/tagged/stories 分建子目录",
+        "arg_split": "按 posts/reels/tagged/saved/<合集>/stories 分建子目录",
+        "arg_save_captions": "导出帖子文案与元数据到 captions.md",
         "arg_compat_jpg": "图片统一保存为 .jpg（兼容旧版命名）",
         "arg_prefer_ytdlp": "将 720p Embed 视频改走 yt-dlp+ffmpeg 获取 1080p HD",
         "arg_dry_run": "仅预览待下载/跳过/即将过期统计，不执行下载",
@@ -84,6 +86,7 @@ I18N = {
         "waiting": "等待 {s:.1f}s...",
         "failed_header": "\n失败直链清单（如提示 HTTP 403/410 通常是链接过期，回油猴重导 JSON 即可）：",
         "failed_more": "  ... 以及另外 {n} 条",
+        "captions_saved": "[文案导出] 已写入 {path}（共 {n} 帖，含文案 {with_cap} 帖）",
         "summary": "\n全部汇总 | 直链: 新下 {dok} / 跳过 {dskip} / 失败 {derr} | Reels(yt-dlp): 新下 {rok} / 跳过 {rskip} / 剩余 {rrem}",
     },
     "en": {
@@ -91,7 +94,8 @@ I18N = {
         "arg_manifest": "Path to manifest.json exported by the userscript or picker",
         "arg_only": "Run only one stage",
         "arg_workers": "CDN download worker threads (default: 6)",
-        "arg_split": "Sort media into posts/reels/tagged/stories subfolders",
+        "arg_split": "Sort media into posts/reels/tagged/saved/<collection>/stories subfolders",
+        "arg_save_captions": "Export post captions & metadata to captions.md",
         "arg_compat_jpg": "Save all images with .jpg extension (legacy compatibility)",
         "arg_prefer_ytdlp": "Route 720p Embed videos through yt-dlp+ffmpeg for 1080p HD",
         "arg_dry_run": "Preview pending/skipped/expiring counts without downloading",
@@ -121,6 +125,7 @@ I18N = {
         "waiting": "Waiting {s:.1f}s...",
         "failed_header": "\nFailed direct URLs (HTTP 403/410 usually means expired links; re-export manifest from the userscript):",
         "failed_more": "  ... and {n} more",
+        "captions_saved": "[Captions] Wrote {path} ({n} posts, {with_cap} with captions)",
         "summary": "\nSummary | Direct: downloaded {dok} / skipped {dskip} / failed {derr} | Reels (yt-dlp): downloaded {rok} / skipped {rskip} / remaining {rrem}",
     },
 }
@@ -240,14 +245,32 @@ def find_existing_ytdlp_video(out_dir: Path, shortcode: str):
     return None
 
 
+def sanitize_folder_name(name: str, fallback: str = "all_saved") -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", (name or "").strip())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    return cleaned[:80] if cleaned else fallback
+
+
+def sanitize_owner_tag(owner: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", (owner or "").strip())
+    return cleaned.strip(".")
+
+
 def resolve_subdir(
-    out_root: Path, sources, split_folders: bool, product_type: str = ""
+    out_root: Path,
+    sources,
+    split_folders: bool,
+    product_type: str = "",
+    collection_name: str = "",
 ) -> Path:
     if not split_folders:
         return out_root
     ptype = (product_type or "").lower()
     if "story" in sources or ptype == "story":
         return out_root / "stories"
+    if "saved" in sources and "post" not in sources and "reel" not in sources:
+        col = sanitize_folder_name(collection_name, "all_saved")
+        return out_root / "saved" / col
     if "tagged" in sources and "post" not in sources and "reel" not in sources:
         return out_root / "tagged"
     if "reel" in sources or ptype == "clips":
@@ -283,8 +306,22 @@ def build_tasks(
         code = post["shortcode"]
         sources = post.get("sources") or ["post"]
         product_type = post.get("product_type") or ""
-        out_dir = resolve_subdir(out_root, sources, split_folders, product_type)
-        stem = format_stem(post.get("taken_at"), code, post.get("pk"))
+        collection_name = post.get("collection_name") or ""
+        owner_username = post.get("owner_username") or ""
+        out_dir = resolve_subdir(
+            out_root, sources, split_folders, product_type, collection_name
+        )
+        base_stem = format_stem(post.get("taken_at"), code, post.get("pk"))
+        is_saved_only = (
+            "saved" in sources and "post" not in sources and "reel" not in sources
+        )
+        owner_tag = sanitize_owner_tag(owner_username)
+        if is_saved_only and owner_tag:
+            stem = f"{base_stem}_@{owner_tag}_{code}"
+        elif is_saved_only:
+            stem = f"{base_stem}_{code}"
+        else:
+            stem = base_stem
         media_list = post.get("media") or []
         multi = len(media_list) > 1
         post_needs_ytdlp = False
@@ -324,7 +361,9 @@ def build_tasks(
 
         if post_needs_ytdlp and code not in seen_ytdlp:
             seen_ytdlp.add(code)
-            reel_items.append((code, out_dir, sources))
+            reel_items.append(
+                (code, out_dir, sources, owner_tag if is_saved_only else "")
+            )
 
     return username, out_root, direct_tasks, reel_items, stats
 
@@ -404,11 +443,12 @@ def filter_pending_ytdlp(archive_file: Path, reel_items):
     archived_ids = load_archive_ids(archive_file)
     pending = []
     skipped = 0
-    for code, out_dir, sources in reel_items:
+    for item in reel_items:
+        code, out_dir = item[0], item[1]
         if code in archived_ids or find_existing_ytdlp_video(out_dir, code) is not None:
             skipped += 1
             continue
-        pending.append((code, out_dir, sources))
+        pending.append(item)
     return pending, skipped
 
 
@@ -433,12 +473,19 @@ def run_ytdlp_reels(manifest_path: Path, username: str, reel_items, args, msg):
     target = pending if args.reel_batch <= 0 else pending[: args.reel_batch]
     ok = 0
 
-    for idx, (code, out_dir, sources) in enumerate(target, start=1):
+    for idx, item in enumerate(target, start=1):
+        code, out_dir, sources = item[0], item[1], item[2]
+        owner_tag = item[3] if len(item) > 3 else ""
         out_dir.mkdir(parents=True, exist_ok=True)
         kind = "reel" if "reel" in sources else "p"
         url = f"https://www.instagram.com/{kind}/{code}/"
         print(msg["ytdlp_item"].format(i=idx, total=len(target), code=code))
 
+        out_tpl = (
+            f"%(upload_date)s_@{owner_tag}_%(id)s.%(ext)s"
+            if owner_tag
+            else "%(upload_date)s_%(id)s.%(ext)s"
+        )
         cmd = [
             "yt-dlp",
             "--no-playlist",
@@ -454,7 +501,7 @@ def run_ytdlp_reels(manifest_path: Path, username: str, reel_items, args, msg):
             "--merge-output-format",
             "mp4",
             "-o",
-            str(out_dir / "%(upload_date)s_%(id)s.%(ext)s"),
+            str(out_dir / out_tpl),
         ]
         if args.cookies_from_browser:
             cmd.extend(["--cookies-from-browser", args.cookies_from_browser])
@@ -521,6 +568,111 @@ def run_ytdlp_reels(manifest_path: Path, username: str, reel_items, args, msg):
     return ok, skipped, max(0, len(pending) - ok)
 
 
+def export_captions_markdown(
+    manifest_path: Path, out_root: Path, split_folders: bool
+) -> tuple[Path, int, int]:
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    username = data.get("username") or "instagram_user"
+    lines = [
+        f"# @{username} — Instagram Archive",
+        "",
+        f"- Exported: `{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}`",
+        "",
+        "---",
+        "",
+    ]
+    total_posts = 0
+    with_caption = 0
+
+    for post in data.get("posts", []):
+        if post.get("selected") is False:
+            continue
+        media_list = post.get("media") or []
+        if media_list and all(m.get("selected") is False for m in media_list):
+            continue
+
+        total_posts += 1
+        code = post.get("shortcode") or ""
+        sources = post.get("sources") or ["post"]
+        product_type = post.get("product_type") or ""
+        collection_name = post.get("collection_name") or ""
+        owner_username = post.get("owner_username") or username
+        caption = (post.get("caption") or "").strip()
+        if caption:
+            with_caption += 1
+
+        ts = post.get("taken_at")
+        if not (isinstance(ts, (int, float)) and ts > 0):
+            ts = estimate_ts_from_pk(post.get("pk"))
+        date_str = (
+            datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            if isinstance(ts, (int, float)) and ts > 0
+            else "No date"
+        )
+        kind = "reel" if ("reel" in sources or product_type == "clips") else "p"
+        ig_url = f"https://www.instagram.com/{kind}/{code}/"
+
+        out_dir = resolve_subdir(
+            out_root, sources, split_folders, product_type, collection_name
+        )
+        base_stem = format_stem(post.get("taken_at"), code, post.get("pk"))
+        is_saved_only = (
+            "saved" in sources and "post" not in sources and "reel" not in sources
+        )
+        owner_tag = sanitize_owner_tag(owner_username)
+        if is_saved_only and owner_tag:
+            stem = f"{base_stem}_@{owner_tag}_{code}"
+        elif is_saved_only:
+            stem = f"{base_stem}_{code}"
+        else:
+            stem = base_stem
+
+        meta_parts = [f"**@{owner_username}**", date_str, f"[{code}]({ig_url})"]
+        if collection_name:
+            meta_parts.append(f"📁 `{collection_name}`")
+        lines.append(f"## {' · '.join(meta_parts)}")
+        lines.append("")
+
+        if caption:
+            for cl in caption.splitlines():
+                lines.append(f"> {cl}" if cl.strip() else ">")
+            lines.append("")
+
+        multi = len(media_list) > 1
+        found_files = []
+        for idx, item in enumerate(media_list, start=1):
+            if item.get("selected") is False:
+                continue
+            mtype = item.get("type", "image")
+            bname = f"{stem}_{idx}" if multi else stem
+            f_path = find_existing_media(out_dir, bname, mtype)
+            if f_path is not None:
+                found_files.append((f_path, mtype))
+        yt_vid = find_existing_ytdlp_video(out_dir, code)
+        if yt_vid is not None and all(fp != yt_vid for fp, _ in found_files):
+            found_files.append((yt_vid, "video"))
+
+        if found_files:
+            for f_path, mtype in found_files:
+                try:
+                    rel = f_path.relative_to(out_root).as_posix()
+                except ValueError:
+                    rel = f_path.name
+                encoded_rel = urllib.parse.quote(rel, safe="/")
+                if mtype == "image":
+                    lines.append(f"![{f_path.name}](./{encoded_rel})")
+                else:
+                    lines.append(f"- 🎬 [{f_path.name}](./{encoded_rel})")
+            lines.append("")
+
+        lines.append("---")
+        lines.append("")
+
+    md_path = out_root / "captions.md"
+    md_path.write_text("\n".join(lines), encoding="utf-8")
+    return md_path, total_posts, with_caption
+
+
 def main():
     lang = peek_lang(sys.argv[1:])
     msg = I18N[lang]
@@ -536,6 +688,9 @@ def main():
     parser.add_argument("--workers", type=int, default=6, help=msg["arg_workers"])
     parser.add_argument("--split-folders", action="store_true", help=msg["arg_split"])
     parser.add_argument("--compat-jpg", action="store_true", help=msg["arg_compat_jpg"])
+    parser.add_argument(
+        "--save-captions", action="store_true", help=msg["arg_save_captions"]
+    )
     parser.add_argument(
         "--prefer-ytdlp-video", action="store_true", help=msg["arg_prefer_ytdlp"]
     )
@@ -624,6 +779,16 @@ def main():
     if args.only in ("all", "reels") and reel_items:
         r_ok, r_skip, r_rem = run_ytdlp_reels(
             manifest_path, username, reel_items, args, msg
+        )
+
+    if args.save_captions:
+        md_path, cap_total, cap_nonempty = export_captions_markdown(
+            manifest_path, out_root, args.split_folders
+        )
+        print(
+            msg["captions_saved"].format(
+                path=md_path.name, n=cap_total, with_cap=cap_nonempty
+            )
         )
 
     if failed_items:

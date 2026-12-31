@@ -178,7 +178,7 @@ def build_handler(port: int):
                     200,
                     {
                         "ok": True,
-                        "hub_version": "2.0",
+                        "hub_version": "2.5",
                         "env": check_env(),
                         "latest_manifest_id": latest,
                     },
@@ -309,6 +309,8 @@ def build_handler(port: int):
                     cmd.append("--prefer-ytdlp-video")
                 if opts.get("compat_jpg"):
                     cmd.append("--compat-jpg")
+                if opts.get("save_captions"):
+                    cmd.append("--save-captions")
 
                 try:
                     workers = max(1, min(16, int(opts.get("workers", 6))))

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Instagram Profile Manifest Archiver
 // @namespace    local.ig.archiver
-// @version      2.9.1
+// @version      2.10.0
 // @description  IndexedDB persistence + 429 backoff/circuit-breaker + zero-request pk timestamp estimation + Embed MP4 extraction + Local Control Hub bridge + bilingual EN/ZH UI (schema v2)
 // @match        https://www.instagram.com/*
 // @downloadURL  https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js
@@ -28,7 +28,7 @@
   const LANG_KEY = 'ig_archiver_lang_v1';
   const IDB_NAME = 'ig_archiver_db';
   const IDB_STORE = 'manifests';
-  const BUCKETS = ['posts', 'reels', 'tagged', 'stories'];
+  const BUCKETS = ['posts', 'reels', 'tagged', 'saved', 'stories'];
 
   const I18N = {
     zh: {
@@ -70,7 +70,7 @@
       titleMeta: (user, uniq, media, extra) => `@${user} | 去重:${uniq} 媒体:${media}${extra}`,
       pendingEmbed: (n) => `待补:${n}`,
       onlyYtdlp: (n) => `仅ytdlp:${n}`,
-      tplLine: (tp, tr, tt, seen, uid) => `模板: P[${tp}] R[${tr}] T[${tt}] | 拦截:${seen} UID:${uid}`,
+      tplLine: (tp, tr, tt, tsv, seen, uid) => `模板: P[${tp}] R[${tr}] T[${tt}] Sv[${tsv}] | 拦截:${seen} UID:${uid}`,
       tplDone: '完',
       uidPending: '待解析',
       embedLabel: 'Embed补MP4',
@@ -90,10 +90,11 @@
       statPosts: '帖子',
       statReels: '视频',
       statTagged: '被标记',
+      statSaved: '收藏',
       statStories: '快拍',
       moreClosed: '▸ 更多选项 / 离线导入导出 / 调试信息',
       moreOpen: '▾ 收起更多选项',
-      hintScroll: '提示：请先在页面轻滑一下（或切到 Reels 标签）以自动准备抓取',
+      hintScroll: '提示：请先在页面轻滑一下（或切到 Reels / 收藏页）以自动准备抓取',
       nothingToSend: '当前勾选分类下没有可发送/导出的内容，请先勾选并抓取',
     },
     en: {
@@ -135,7 +136,7 @@
       titleMeta: (user, uniq, media, extra) => `@${user} | Unique:${uniq} Media:${media}${extra}`,
       pendingEmbed: (n) => `Pending:${n}`,
       onlyYtdlp: (n) => `yt-dlp:${n}`,
-      tplLine: (tp, tr, tt, seen, uid) => `Tpl: P[${tp}] R[${tr}] T[${tt}] | Hooked:${seen} UID:${uid}`,
+      tplLine: (tp, tr, tt, tsv, seen, uid) => `Tpl: P[${tp}] R[${tr}] T[${tt}] Sv[${tsv}] | Hooked:${seen} UID:${uid}`,
       tplDone: 'done',
       uidPending: 'pending',
       embedLabel: 'Embed MP4',
@@ -155,10 +156,11 @@
       statPosts: 'Posts',
       statReels: 'Reels',
       statTagged: 'Tagged',
+      statSaved: 'Saved',
       statStories: 'Stories',
       moreClosed: '▸ More options / Offline JSON / Debug info',
       moreOpen: '▾ Hide more options',
-      hintScroll: 'Tip: scroll slightly (or switch to Reels tab) so the script can capture feed data',
+      hintScroll: 'Tip: scroll slightly (or open Reels / Saved tab) so the script can capture feed data',
       nothingToSend: 'No items in the checked categories — check a category and fetch first',
     },
   };
@@ -184,11 +186,14 @@
     posts: new Map(),
     reels: new Map(),
     tagged: new Map(),
+    saved: new Map(),
     stories: new Map(),
+    collectionNames: new Map(),
     gqlTemplates: {
       posts: null,
       reels: null,
       tagged: null,
+      saved: null,
     },
     gqlSeenCount: 0,
     running: false,
@@ -201,6 +206,7 @@
       posts: true,
       reels: true,
       tagged: false,
+      saved: false,
       hydrate: false,
       embedBatch: 0,
     },
@@ -388,6 +394,7 @@
       post: 'posts',
       reel: 'reels',
       tagged: 'tagged',
+      saved: 'saved',
       story: 'stories',
     };
     for (const raw of postsArr) {
@@ -413,6 +420,9 @@
         owner_username: raw.owner_username || '',
         is_owner: !!raw.is_owner,
         product_type: raw.product_type || 'feed',
+        caption: typeof raw.caption === 'string' ? raw.caption : '',
+        collection_name: typeof raw.collection_name === 'string' ? raw.collection_name : '',
+        collections: Array.isArray(raw.collections) ? raw.collections : (raw.collection_name ? [raw.collection_name] : []),
         selected: raw.selected !== false,
         media: raw.media,
       };
@@ -457,6 +467,32 @@
     return seg;
   }
 
+  function getSavedRouteInfo() {
+    const segs = location.pathname.split('/').filter(Boolean);
+    if (segs.length >= 2 && segs[1].toLowerCase() === 'saved') {
+      const slug = segs[2] || '';
+      const colId = segs[3] && /^\d+$/.test(segs[3]) ? segs[3] : null;
+      let fallbackName = 'all_saved';
+      if (slug && slug !== 'all-posts') {
+        try {
+          fallbackName = decodeURIComponent(slug).replace(/-/g, ' ').trim() || 'all_saved';
+        } catch (_) {
+          fallbackName = slug.replace(/-/g, ' ').trim() || 'all_saved';
+        }
+      }
+      return { isSaved: true, slug, colId, fallbackName };
+    }
+    return { isSaved: false, slug: '', colId: null, fallbackName: '' };
+  }
+
+  function syncSavedRouteAutoEnable() {
+    const info = getSavedRouteInfo();
+    if (info.isSaved && !state.opts.saved) {
+      state.opts.saved = true;
+      if (optSavedCb) optSavedCb.checked = true;
+    }
+  }
+
   function resetIfUserChanged() {
     const current = getUsernameFromPath();
     if (current && current !== state.username) {
@@ -465,7 +501,7 @@
       state.expectedPostCount = null;
       state.idbLoadedFor = null;
       for (const b of BUCKETS) state[b].clear();
-      state.gqlTemplates = { posts: null, reels: null, tagged: null };
+      state.gqlTemplates = { posts: null, reels: null, tagged: null, saved: null };
       state.gqlSeenCount = 0;
       state.stopFlag = true;
       state.running = false;
@@ -599,13 +635,39 @@
     return false;
   }
 
-  function parsePostItem(raw, bucketName) {
+  function extractCaption(raw) {
+    if (!raw || typeof raw !== 'object') return '';
+    if (typeof raw.caption === 'string') return raw.caption.trim();
+    if (typeof raw.caption?.text === 'string') return raw.caption.text.trim();
+    const edges = raw.edge_media_to_caption?.edges;
+    if (Array.isArray(edges) && edges.length > 0 && typeof edges[0]?.node?.text === 'string') {
+      return edges[0].node.text.trim();
+    }
+    return '';
+  }
+
+  function mergeCollections(existingCols, existingName, newCols, newName) {
+    const set = new Set();
+    for (const c of existingCols || []) if (c) set.add(c);
+    if (existingName) set.add(existingName);
+    for (const c of newCols || []) if (c) set.add(c);
+    if (newName) set.add(newName);
+    const named = Array.from(set).filter((c) => c !== 'all_saved');
+    if (named.length > 0) {
+      return { collection_name: named[0], collections: named };
+    }
+    return set.size > 0
+      ? { collection_name: 'all_saved', collections: ['all_saved'] }
+      : { collection_name: '', collections: [] };
+  }
+
+  function parsePostItem(raw, bucketName, extraMeta = {}) {
     if (!raw || typeof raw !== 'object') return null;
     const code = raw.code || raw.shortcode || (bucketName === 'stories' && raw.pk ? `story_${raw.pk}` : null);
     if (typeof code !== 'string' || code.length < 5) return null;
 
     const targetLower = (state.username || '').toLowerCase();
-    if (bucketName !== 'tagged' && !isOwnedOrCollab(raw, state.userId, targetLower)) {
+    if (bucketName !== 'tagged' && bucketName !== 'saved' && !isOwnedOrCollab(raw, state.userId, targetLower)) {
       return null;
     }
 
@@ -646,6 +708,9 @@
         bucketName === 'stories'
           ? 'story'
           : raw.product_type || (bucketName === 'reels' ? 'clips' : (raw.is_video || raw.media_type === 2 ? 'video' : 'feed')),
+      caption: extractCaption(raw),
+      collection_name: bucketName === 'saved' ? (extraMeta.collectionName || 'all_saved') : '',
+      collections: bucketName === 'saved' ? [extraMeta.collectionName || 'all_saved'] : [],
       selected: true,
       media,
     };
@@ -672,25 +737,53 @@
       if (persist) scheduleSave();
       return;
     }
+    const colMerged = mergeCollections(
+      existing.collections,
+      existing.collection_name,
+      parsed.collections,
+      parsed.collection_name
+    );
+    const mergedCaption = parsed.caption || existing.caption || '';
+    const colsChanged =
+      colMerged.collection_name !== (existing.collection_name || '') ||
+      colMerged.collections.length !== (existing.collections || []).length;
+    const capChanged = mergedCaption !== (existing.caption || '');
+
     const newBetter = itemQualityScore(parsed) > itemQualityScore(existing);
     if (newBetter) {
       const keepSelected = existing.selected === false ? false : parsed.selected !== false;
       const keepExactTs = isExactTs(existing) && !isExactTs(parsed);
       map.set(parsed.shortcode, {
         ...parsed,
+        caption: mergedCaption,
+        collection_name: colMerged.collection_name,
+        collections: colMerged.collections,
         taken_at: keepExactTs ? existing.taken_at : (parsed.taken_at ?? existing.taken_at),
         taken_at_source: keepExactTs ? existing.taken_at_source : (parsed.taken_at_source ?? existing.taken_at_source),
         selected: keepSelected,
       });
       if (persist) scheduleSave();
-    } else if (isExactTs(parsed) && !isExactTs(existing)) {
-      existing.taken_at = parsed.taken_at;
-      existing.taken_at_source = parsed.taken_at_source;
-      if (persist) scheduleSave();
-    } else if (existing.taken_at === null && parsed.taken_at !== null) {
-      existing.taken_at = parsed.taken_at;
-      existing.taken_at_source = parsed.taken_at_source;
-      if (persist) scheduleSave();
+    } else {
+      let dirty = false;
+      if (isExactTs(parsed) && !isExactTs(existing)) {
+        existing.taken_at = parsed.taken_at;
+        existing.taken_at_source = parsed.taken_at_source;
+        dirty = true;
+      } else if (existing.taken_at === null && parsed.taken_at !== null) {
+        existing.taken_at = parsed.taken_at;
+        existing.taken_at_source = parsed.taken_at_source;
+        dirty = true;
+      }
+      if (colsChanged) {
+        existing.collection_name = colMerged.collection_name;
+        existing.collections = colMerged.collections;
+        dirty = true;
+      }
+      if (capChanged) {
+        existing.caption = mergedCaption;
+        dirty = true;
+      }
+      if (dirty && persist) scheduleSave();
     }
   }
 
@@ -772,6 +865,8 @@
       ['xdt_api__v1__clips__user__connection_v2', 'reels'],
       ['xdt_api__v1__usertags__user_id__feed_connection', 'tagged'],
       ['xdt_api__v1__usertags__user__connection', 'tagged'],
+      ['xdt_api__v1__feed__saved__posts_connection', 'saved'],
+      ['edge_saved_media', 'saved'],
     ];
     for (const [k, bucket] of keyMap) {
       const conn = root[k];
@@ -892,6 +987,12 @@
       if (keyLower.includes('usertags')) {
         return 'tagged';
       }
+      if (
+        keyLower.includes('saved') ||
+        (keyLower.includes('collection') && (keyLower.includes('feed') || keyLower.includes('posts') || keyLower.includes('media')))
+      ) {
+        return 'saved';
+      }
       return null;
     }
 
@@ -1002,6 +1103,78 @@
     return typeof url === 'string' && url.includes('graphql');
   }
 
+  function isSavedRestUrl(url) {
+    if (typeof url !== 'string') return false;
+    return (
+      url.includes('/api/v1/feed/saved/posts') ||
+      /\/api\/v1\/feed\/collection\/[^/?]+\/posts/.test(url) ||
+      url.includes('/api/v1/collections/list')
+    );
+  }
+
+  function processCapturedSavedRest(reqUrl, headersObj, respText) {
+    let data;
+    try {
+      data = JSON.parse(respText);
+    } catch (_) {
+      return;
+    }
+    if (!data || typeof data !== 'object') return;
+
+    // 1. Learn collection ID -> display name mapping
+    if (reqUrl.includes('/api/v1/collections/list')) {
+      for (const c of data.items || []) {
+        const cid = String(c?.collection_id || '');
+        const cname = String(c?.collection_name || '').trim();
+        if (cid && cname) state.collectionNames.set(cid, cname);
+      }
+      return;
+    }
+
+    state.gqlSeenCount++;
+    resetIfUserChanged();
+    syncSavedRouteAutoEnable();
+
+    const mCol = reqUrl.match(/\/api\/v1\/feed\/collection\/([^/?]+)\/posts/);
+    const colId = mCol ? decodeURIComponent(mCol[1]) : null;
+    const routeInfo = getSavedRouteInfo();
+    const collectionName = colId
+      ? (state.collectionNames.get(colId) ||
+          (typeof data.collection_name === 'string' ? data.collection_name.trim() : '') ||
+          (routeInfo.colId === colId ? routeInfo.fallbackName : '') ||
+          `collection_${colId}`)
+      : 'all_saved';
+
+    let added = 0;
+    for (const entry of data.items || []) {
+      const raw = entry?.media || entry;
+      const parsed = parsePostItem(raw, 'saved', { collectionName, collectionId: colId });
+      if (parsed) {
+        upsertIntoBucket('saved', parsed);
+        added++;
+      }
+    }
+
+    const fullUrl = reqUrl.startsWith('http') ? reqUrl : new URL(reqUrl, location.origin).href;
+    const prevTpl = state.gqlTemplates.saved;
+    const sameCollection = prevTpl && prevTpl.kind === 'rest' && prevTpl.collectionId === colId;
+    state.gqlTemplates.saved = {
+      kind: 'rest',
+      url: fullUrl,
+      headers: headersObj,
+      lastCursor: data.next_max_id ? String(data.next_max_id) : null,
+      hasNextPage: !!(data.more_available && data.next_max_id),
+      collectionId: colId,
+      collectionName,
+      restartFromStart: sameCollection ? !!prevTpl.restartFromStart : false,
+      fullSweepDone: false,
+    };
+    console.log(
+      `[IG Archiver] Captured saved REST template | col=${collectionName} id=${colId || 'all'} added=${added} hasNext=${!!(data.more_available && data.next_max_id)}`
+    );
+    updateUI();
+  }
+
   function processCapturedGraphQL(reqUrl, bodyStr, headersObj, respText) {
     state.gqlSeenCount++;
     const params = bodyStr ? new URLSearchParams(bodyStr) : null;
@@ -1043,7 +1216,7 @@
           }
           const qid = vars.id || vars.user_id || vars.data?.target_user_id || vars.target_user_id;
           if (qid && /^\d+$/.test(String(qid))) {
-            if (state.userId && String(qid) !== state.userId && found.bucket !== 'tagged') {
+            if (state.userId && String(qid) !== state.userId && found.bucket !== 'tagged' && found.bucket !== 'saved') {
               continue;
             }
             if (!state.userId) state.userId = String(qid);
@@ -1053,11 +1226,22 @@
 
       matchedAny = true;
       const { bucket, conn, key } = found;
+      if (bucket === 'saved') syncSavedRouteAutoEnable();
+      const savedRoute = bucket === 'saved' ? getSavedRouteInfo() : null;
+      const savedMeta = savedRoute
+        ? {
+            collectionId: savedRoute.colId,
+            collectionName:
+              (savedRoute.colId && state.collectionNames.get(savedRoute.colId)) ||
+              savedRoute.fallbackName ||
+              'all_saved',
+          }
+        : {};
       let added = 0;
       let skipped = 0;
       for (const edge of conn.edges) {
         const raw = edge?.node?.media || edge?.node;
-        const parsed = parsePostItem(raw, bucket);
+        const parsed = parsePostItem(raw, bucket, savedMeta);
         if (parsed) {
           upsertIntoBucket(bucket, parsed);
           added++;
@@ -1070,6 +1254,7 @@
         const fullUrl = reqUrl.startsWith('http') ? reqUrl : new URL(reqUrl, location.origin).href;
         const prevTpl = state.gqlTemplates[bucket];
         state.gqlTemplates[bucket] = {
+          kind: 'graphql',
           url: fullUrl,
           paramsStr: params.toString(),
           headers: headersObj,
@@ -1078,6 +1263,8 @@
           friendlyName,
           docId,
           connectionKey: key,
+          collectionId: savedMeta.collectionId || null,
+          collectionName: savedMeta.collectionName || '',
           restartFromStart: !!prevTpl?.restartFromStart,
           fullSweepDone: false,
         };
@@ -1126,6 +1313,15 @@
           } catch (_) {}
         })
         .catch(() => {});
+    } else if (isSavedRestUrl(url)) {
+      promise
+        .then(async (resp) => {
+          try {
+            const respText = await resp.clone().text();
+            processCapturedSavedRest(url, headersObj, respText);
+          } catch (_) {}
+        })
+        .catch(() => {});
     }
     return promise;
   };
@@ -1155,6 +1351,15 @@
           if (this.responseType === '' || this.responseType === 'text') respText = this.responseText;
           else if (this.responseType === 'json' && this.response) respText = JSON.stringify(this.response);
           processCapturedGraphQL(u, bodyStr, this._igaHeaders || {}, respText);
+        } catch (_) {}
+      });
+    } else if (isSavedRestUrl(u)) {
+      this.addEventListener('load', function () {
+        try {
+          let respText = '';
+          if (this.responseType === '' || this.responseType === 'text') respText = this.responseText;
+          else if (this.responseType === 'json' && this.response) respText = JSON.stringify(this.response);
+          processCapturedSavedRest(u, this._igaHeaders || {}, respText);
         } catch (_) {}
       });
     }
@@ -1215,10 +1420,81 @@
     }
   }
 
+  async function replaySavedRestBucket(tpl) {
+    const bucketName = 'saved';
+    const shouldRestart = !!tpl.restartFromStart || (!tpl.fullSweepDone && state.saved.size === 0);
+    if (!shouldRestart && (!tpl.hasNextPage || !tpl.lastCursor)) {
+      return { ok: true, skippedDone: true };
+    }
+
+    const seenCursors = new Set();
+    let cursor = shouldRestart ? null : tpl.lastCursor;
+    if (cursor) seenCursors.add(cursor);
+    let isRestartFirstPage = shouldRestart;
+    let page = 0;
+
+    while (!state.stopFlag && (isRestartFirstPage || cursor)) {
+      page++;
+      let reqUrl;
+      try {
+        const u = new URL(tpl.url);
+        if (isRestartFirstPage) u.searchParams.delete('max_id');
+        else u.searchParams.set('max_id', cursor);
+        reqUrl = u.toString();
+      } catch (_) {
+        return { ok: false, reason: 'Invalid saved URL' };
+      }
+
+      const headers = {
+        ...tpl.headers,
+        'x-ig-app-id': tpl.headers['x-ig-app-id'] || '936619743392459',
+        'x-csrftoken': getCookie('csrftoken') || tpl.headers['x-csrftoken'] || '',
+      };
+
+      setStatus(getT().fetchingPage(bucketName, page));
+      updateUI();
+
+      const res = await requestWithCircuitBreaker(reqUrl, { method: 'GET', headers }, bucketName, MAX_LIST_RETRIES);
+      if (!res.ok) return res;
+
+      let json;
+      try {
+        json = JSON.parse(res.text);
+      } catch (_) {
+        return { ok: false, reason: getT().noConn(bucketName) };
+      }
+
+      const colMeta = { collectionName: tpl.collectionName || 'all_saved', collectionId: tpl.collectionId || null };
+      for (const entry of json.items || []) {
+        const raw = entry?.media || entry;
+        const parsed = parsePostItem(raw, 'saved', colMeta);
+        if (parsed) upsertIntoBucket('saved', parsed);
+      }
+      updateUI();
+
+      isRestartFirstPage = false;
+      tpl.restartFromStart = false;
+
+      const next = json.next_max_id ? String(json.next_max_id) : '';
+      tpl.lastCursor = next || null;
+      tpl.hasNextPage = !!(json.more_available && next);
+
+      if (!tpl.hasNextPage || !next || seenCursors.has(next)) {
+        if (shouldRestart || !tpl.hasNextPage) tpl.fullSweepDone = true;
+        break;
+      }
+      seenCursors.add(next);
+      cursor = next;
+      await sleep(jitter(PAGE_DELAY_MIN, PAGE_DELAY_MAX));
+    }
+    return { ok: true };
+  }
+
   async function replayGraphQLBucket(bucketName) {
     const t = getT();
     const tpl = state.gqlTemplates[bucketName];
     if (!tpl) return { ok: false, reason: t.missingTpl(bucketName) };
+    if (tpl.kind === 'rest') return replaySavedRestBucket(tpl);
 
     const bucketEmpty = state[bucketName].size === 0;
     const postsIncomplete =
@@ -1292,9 +1568,13 @@
       }
       if (!connFound) return { ok: false, reason: getT().noConn(bucketName) };
 
+      const replayMeta =
+        bucketName === 'saved'
+          ? { collectionName: tpl.collectionName || 'all_saved', collectionId: tpl.collectionId || null }
+          : {};
       for (const edge of connFound.conn.edges) {
         const raw = edge?.node?.media || edge?.node;
-        const parsed = parsePostItem(raw, bucketName);
+        const parsed = parsePostItem(raw, bucketName, replayMeta);
         if (parsed) upsertIntoBucket(bucketName, parsed);
       }
       updateUI();
@@ -1472,7 +1752,7 @@
       return;
     }
 
-    const selected = ['posts', 'reels', 'tagged'].filter((k) => state.opts[k]);
+    const selected = ['posts', 'reels', 'tagged', 'saved'].filter((k) => state.opts[k]);
     if (selected.length === 0 && !state.opts.hydrate) {
       setStatus(getT().needOne);
       updateUI();
@@ -1506,7 +1786,7 @@
     if (!tripped && missing.length > 0) msgs.push(getT().waitingTab(missing.join('/')));
 
     if (!tripped && state.opts.hydrate && !state.stopFlag) {
-      const hr = await hydrateViaEmbed(selected.length > 0 ? selected : ['posts', 'reels', 'tagged']);
+      const hr = await hydrateViaEmbed(selected.length > 0 ? selected : ['posts', 'reels', 'tagged', 'saved']);
       if (hr.total > 0) {
         msgs.push(getT().embedSummary(hr.fixed, hr.total, hr.missed, hr.remaining));
       } else {
@@ -1526,6 +1806,7 @@
     if (!onlySelected || state.opts.posts) mapPairs.push(['post', state.posts]);
     if (!onlySelected || state.opts.reels) mapPairs.push(['reel', state.reels]);
     if (!onlySelected || state.opts.tagged) mapPairs.push(['tagged', state.tagged]);
+    if (!onlySelected || state.opts.saved) mapPairs.push(['saved', state.saved]);
     mapPairs.push(['story', state.stories]);
 
     for (const [src, bucket] of mapPairs) {
@@ -1536,6 +1817,10 @@
         } else {
           if (!existing.sources.includes(src)) existing.sources.push(src);
           if (item.selected === false) existing.selected = false;
+          if (!existing.caption && item.caption) existing.caption = item.caption;
+          const cm = mergeCollections(existing.collections, existing.collection_name, item.collections, item.collection_name);
+          existing.collection_name = cm.collection_name;
+          existing.collections = cm.collections;
           if (itemQualityScore(item) > itemQualityScore(existing)) {
             const keepExactTs = isExactTs(existing) && !isExactTs(item);
             existing.media = item.media;
@@ -1567,11 +1852,12 @@
       username,
       user_id: state.userId,
       expected_post_count: state.expectedPostCount,
-      included_buckets: ['posts', 'reels', 'tagged'].filter((k) => state.opts[k]),
+      included_buckets: ['posts', 'reels', 'tagged', 'saved'].filter((k) => state.opts[k]),
       counts: {
         posts: state.opts.posts ? state.posts.size : 0,
         reels: state.opts.reels ? state.reels.size : 0,
         tagged: state.opts.tagged ? state.tagged.size : 0,
+        saved: state.opts.saved ? state.saved.size : 0,
         stories: state.stories.size,
         unique_total: postsArr.length,
         missing_video_urls: missingVideos,
@@ -1711,6 +1997,8 @@
   let optPostsSpan = null;
   let optReelsSpan = null;
   let optTaggedSpan = null;
+  let optSavedSpan = null;
+  let optSavedCb = null;
   let embedLabelNode = null;
   let batchLabelNode = null;
   let batchInput = null;
@@ -1727,7 +2015,7 @@
     const span = document.createElement('span');
     span.textContent = labelText;
     lbl.append(cb, span);
-    return { lbl, span };
+    return { lbl, span, cb };
   }
 
   function toggleLang() {
@@ -1825,10 +2113,13 @@
     const cbPosts = makeCheckbox('Posts', 'posts');
     const cbReels = makeCheckbox('Reels', 'reels');
     const cbTagged = makeCheckbox('Tagged', 'tagged');
+    const cbSaved = makeCheckbox('Saved', 'saved');
     optPostsSpan = cbPosts.span;
     optReelsSpan = cbReels.span;
     optTaggedSpan = cbTagged.span;
-    optRow.append(cbPosts.lbl, cbReels.lbl, cbTagged.lbl);
+    optSavedSpan = cbSaved.span;
+    optSavedCb = cbSaved.cb;
+    optRow.append(cbPosts.lbl, cbReels.lbl, cbTagged.lbl, cbSaved.lbl);
 
     const btnRow1 = document.createElement('div');
     btnRow1.style.cssText = 'display:flex;gap:7px;';
@@ -1908,7 +2199,7 @@
     clearBtn.onclick = async () => {
       state.stopFlag = true;
       for (const b of BUCKETS) state[b].clear();
-      for (const k of ['posts', 'reels', 'tagged']) {
+      for (const k of ['posts', 'reels', 'tagged', 'saved']) {
         const tpl = state.gqlTemplates[k];
         if (tpl) {
           tpl.lastCursor = null;
@@ -1948,11 +2239,15 @@
     summaryPillEl.textContent = t.summaryPill(merged.size, mediaCount);
 
     const pTotal = state.expectedPostCount !== null ? `/${state.expectedPostCount}` : '';
+    const onSaved = getSavedRouteInfo().isSaved;
     const pillItems = [
       { txt: `${t.statPosts} ${state.posts.size}${pTotal}`, on: !!state.opts.posts },
       { txt: `${t.statReels} ${state.reels.size}`, on: !!state.opts.reels },
       { txt: `${t.statTagged} ${state.tagged.size}`, on: !!state.opts.tagged },
     ];
+    if (state.saved.size > 0 || state.opts.saved || onSaved) {
+      pillItems.push({ txt: `${t.statSaved} ${state.saved.size}`, on: !!state.opts.saved });
+    }
     if (state.stories.size > 0) pillItems.push({ txt: `${t.statStories} ${state.stories.size}`, on: true });
     countEl.innerHTML = pillItems
       .map(({ txt, on }) =>
@@ -1964,7 +2259,8 @@
     const tp = fmtTpl(state.gqlTemplates.posts);
     const tr = fmtTpl(state.gqlTemplates.reels);
     const tt = fmtTpl(state.gqlTemplates.tagged);
-    tplEl.textContent = t.tplLine(tp, tr, tt, state.gqlSeenCount, state.userId || t.uidPending);
+    const tsv = fmtTpl(state.gqlTemplates.saved);
+    tplEl.textContent = t.tplLine(tp, tr, tt, tsv, state.gqlSeenCount, state.userId || t.uidPending);
 
     if (langBtn) {
       langBtn.textContent = state.lang === 'zh' ? 'EN' : '中文';
@@ -1974,6 +2270,8 @@
     if (optPostsSpan) optPostsSpan.textContent = t.statPosts;
     if (optReelsSpan) optReelsSpan.textContent = t.statReels;
     if (optTaggedSpan) optTaggedSpan.textContent = t.statTagged;
+    if (optSavedSpan) optSavedSpan.textContent = t.statSaved;
+    if (optSavedCb) optSavedCb.checked = !!state.opts.saved;
     if (embedLabelNode) embedLabelNode.textContent = t.embedLabel;
     if (batchLabelNode) batchLabelNode.textContent = t.batchLabel;
     if (batchInput) batchInput.title = t.batchTitle;
@@ -1984,7 +2282,7 @@
     if (clearBtn) clearBtn.textContent = t.btnClear;
 
     const remSec = getRemainingCooldownSec();
-    const hasAnyTpl = !!(state.gqlTemplates.posts || state.gqlTemplates.reels || state.gqlTemplates.tagged);
+    const hasAnyTpl = !!(state.gqlTemplates.posts || state.gqlTemplates.reels || state.gqlTemplates.tagged || state.gqlTemplates.saved);
     if (!state.running && remSec > 0) {
       statusEl.textContent = t.cooldownMsg(remSec);
       applyStatusStyle(statusEl, 'warn');
@@ -2014,8 +2312,10 @@
   }
 
   resetIfUserChanged();
+  syncSavedRouteAutoEnable();
   document.addEventListener('DOMContentLoaded', () => {
     resetIfUserChanged();
+    syncSavedRouteAutoEnable();
     ensureUI();
     const u = getUsernameFromPath();
     if (u) {
@@ -2035,6 +2335,8 @@
     if (location.href !== lastUrl) {
       lastUrl = location.href;
       resetIfUserChanged();
+      syncSavedRouteAutoEnable();
+      updateUI();
     } else if (!uiBox && document.body) {
       ensureUI();
     } else if (!state.running && getRemainingCooldownSec() > 0) {
