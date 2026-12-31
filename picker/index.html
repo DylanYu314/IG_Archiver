@@ -77,6 +77,11 @@
       border-color: rgba(251, 113, 133, 0.5);
       color: #fecdd3;
     }
+    .platform-badge.pixiv {
+      background: rgba(0, 150, 250, 0.18);
+      border-color: rgba(56, 189, 248, 0.55);
+      color: #bae6fd;
+    }
     /* Prominent selection summary badge */
     .summary-bar {
       display: inline-flex;
@@ -587,6 +592,56 @@
     .badge.quote { background: rgba(236, 72, 153, 0.88); }
     .badge.live { background: rgba(220, 38, 38, 0.92); }
     .badge.local { background: rgba(16, 185, 129, 0.92); }
+    .badge.r18 { background: rgba(225, 29, 72, 0.94); }
+    .badge.priv { background: rgba(100, 116, 139, 0.94); }
+    .modal-tags-bar {
+      width: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .modal-tag-chip {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #1b2333;
+      border: 1px solid var(--border);
+      color: #cbd5e1;
+    }
+    .modal-tag-chip.bm {
+      background: rgba(0, 150, 250, 0.16);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #7dd3fc;
+    }
+    .trace-box {
+      width: 100%;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 13px;
+      color: #fde68a;
+    }
+    .trace-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .trace-links a {
+      padding: 5px 10px;
+      border-radius: 7px;
+      background: #1e293b;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #7dd3fc;
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .trace-links a:hover { background: #26354d; }
 
     .meta {
       padding: 8px 10px;
@@ -887,6 +942,30 @@
         </label>
       </div>
 
+      <!-- Pixiv primary options -->
+      <div id="pixivOpts" class="plat-opts-group" style="display:none">
+        <label class="opt-item">
+          <span id="lblPixivUgoira"></span>
+          <select id="optPixivUgoira">
+            <option value="mp4"></option>
+            <option value="gif"></option>
+            <option value="zip"></option>
+          </select>
+        </label>
+        <label class="opt-item">
+          <input type="checkbox" id="optPixivSplit" checked />
+          <span id="lblPixivSplit"></span>
+        </label>
+        <label class="opt-item">
+          <input type="checkbox" id="optPixivGroupTag" />
+          <span id="lblPixivGroupTag"></span>
+        </label>
+        <label class="opt-item">
+          <input type="checkbox" id="optPixivSaveMeta" checked />
+          <span id="lblPixivSaveMeta"></span>
+        </label>
+      </div>
+
       <button id="advToggleBtn" class="ghost" type="button"></button>
       <span id="jobStatus"></span>
     </div>
@@ -961,7 +1040,7 @@
 
   <script>
     const LANG_KEY = 'ig_picker_lang_v1';
-    const EXPECTED_HUB_VERSION = '3.3';
+    const EXPECTED_HUB_VERSION = '3.4';
     const GROUP_COLORS = ['#8b5cf6', '#06b6d4', '#f59e0b', '#ec4899', '#10b981', '#f97316'];
 
     const PLATFORM_ALIASES = {
@@ -971,18 +1050,21 @@
       twitter: 'x',
       pinterest: 'pinterest',
       pin: 'pinterest',
+      pixiv: 'pixiv',
     };
 
     const PLATFORM_TABS = {
       instagram: ['all', 'post', 'reel', 'tagged', 'saved', 'story'],
       x: ['all', 'post', 'reply', 'repost', 'quote', 'media', 'article', 'bookmark'],
       pinterest: ['all', 'pin', 'board'],
+      pixiv: ['all', 'illust', 'manga', 'ugoira', 'novel', 'masked'],
     };
 
     const PLATFORM_TYPES = {
       instagram: ['all', 'image', 'video', 'carousel', 'missing'],
       x: ['all', 'image', 'video', 'livestream', 'text', 'article', 'quote'],
       pinterest: ['all', 'image', 'video'],
+      pixiv: ['all', 'public', 'private', 'r18', 'sfw', 'no_ai'],
     };
 
     const I18N = {
@@ -999,6 +1081,7 @@
         platInstagram: '📸 Instagram',
         platX: '𝕏 X / Twitter',
         platPinterest: '📌 Pinterest',
+        platPixiv: '🎨 Pixiv',
         step1: '1. 在浏览器脚本点「发送到总控台」',
         step2: '2. 勾选要保留的内容',
         step3: '3. 点击开始下载',
@@ -1018,10 +1101,21 @@
         tab_bookmark: '书签/点赞',
         tab_pin: 'Pins',
         tab_board: '画板',
+        tab_illust: '插画',
+        tab_manga: '漫画',
+        tab_ugoira: '动图',
+        tab_novel: '小说',
+        tab_masked: '已删/未公开',
         colAll: '全部合集',
         colAllX: '全部书签夹',
         colAllPin: '全部画板',
+        colAllPixiv: '全部收藏标签',
         opt_all: '所有类型',
+        opt_public: '仅公开收藏',
+        opt_private: '仅非公开(匿名)',
+        opt_r18: '仅 R-18',
+        opt_sfw: '仅全年龄 (排除 R-18)',
+        opt_no_ai: '排除 AI 作品',
         opt_image: '仅图片',
         opt_ig_image: '仅单图',
         opt_video: '仅视频',
@@ -1066,7 +1160,22 @@
         lblPinSplit: '按画板建子文件夹',
         lblPinSaveMeta: '导出 Pin 索引 (pins.md)',
         tipPinSaveMeta: '在账号文件夹生成 pins.md，记录每条 Pin 的标题、描述、所属画板、来源外链与本地文件链接。',
+        lblPixivUgoira: '动图格式:',
+        pixivUgoiraMp4: 'MP4 视频 (推荐)',
+        pixivUgoiraGif: 'GIF 动图',
+        pixivUgoiraZip: '原始 ZIP + 帧率表',
+        lblPixivSplit: '按分类建子文件夹',
+        lblPixivGroupTag: '按收藏标签分组',
+        lblPixivSaveMeta: '导出索引 & 删图报告',
         modalSourceLink: '来源外链:',
+        modalPixivDeletedTitle: '⚠️ 此作品已被原作者删除或设为未公开 (isMasked)',
+        modalPixivDeletedDesc: 'Pixiv 服务器不再提供原图直链，但已保留原始作品 ID，可尝试通过下方公开镜像/归档站一键检索：',
+        badgeUgoira: '动图',
+        badgeManga: '漫画',
+        badgeNovel: '小说',
+        badgePrivate: '非公开',
+        badgeMasked: '已删/私密',
+        badgeAi: 'AI',
         advOpen: '▾ 收起高级设置',
         advClosed: '⚙ 高级设置',
         lblDryRun: '仅检查不下载 (Dry Run)',
@@ -1168,6 +1277,7 @@
         platInstagram: '📸 Instagram',
         platX: '𝕏 X / Twitter',
         platPinterest: '📌 Pinterest',
+        platPixiv: '🎨 Pixiv',
         step1: '1. Click "Send to Hub" in browser',
         step2: '2. Pick posts & media',
         step3: '3. Download locally',
@@ -1187,10 +1297,21 @@
         tab_bookmark: 'Saves/Likes',
         tab_pin: 'Pins',
         tab_board: 'Boards',
+        tab_illust: 'Illusts',
+        tab_manga: 'Manga',
+        tab_ugoira: 'Ugoira',
+        tab_novel: 'Novels',
+        tab_masked: 'Deleted/Private',
         colAll: 'All collections',
         colAllX: 'All bookmark folders',
         colAllPin: 'All boards',
+        colAllPixiv: 'All bookmark tags',
         opt_all: 'All types',
+        opt_public: 'Public bookmarks',
+        opt_private: 'Private bookmarks',
+        opt_r18: 'R-18 only',
+        opt_sfw: 'SFW only (hide R-18)',
+        opt_no_ai: 'Hide AI-generated',
         opt_image: 'Images',
         opt_ig_image: 'Single photo',
         opt_video: 'Video',
@@ -1235,7 +1356,22 @@
         lblPinSplit: 'Sort by Board',
         lblPinSaveMeta: 'Export Pin Index (pins.md)',
         tipPinSaveMeta: 'Also write pins.md with titles, descriptions, board names, original source URLs, and local media links.',
+        lblPixivUgoira: 'Ugoira:',
+        pixivUgoiraMp4: 'MP4 Video (Default)',
+        pixivUgoiraGif: 'Animated GIF',
+        pixivUgoiraZip: 'Raw ZIP + frames.json',
+        lblPixivSplit: 'Sort by Category',
+        lblPixivGroupTag: 'Group by Bookmark Tag',
+        lblPixivSaveMeta: 'Export Index & Deleted Report',
         modalSourceLink: 'Source URL:',
+        modalPixivDeletedTitle: '⚠️ Deleted or Private Work on Pixiv (isMasked)',
+        modalPixivDeletedDesc: 'Pixiv no longer serves this file directly, but its original Pixiv ID is preserved. Try external public mirrors/archives below:',
+        badgeUgoira: 'Ugoira',
+        badgeManga: 'Manga',
+        badgeNovel: 'Novel',
+        badgePrivate: 'Private',
+        badgeMasked: 'Deleted/Priv',
+        badgeAi: 'AI',
         advOpen: '▾ Hide Advanced',
         advClosed: '⚙ Advanced',
         lblDryRun: 'Dry Run (Check Only)',
@@ -1344,7 +1480,7 @@
       hubMode: false,
       hubVersion: '',
       env: null,
-      supportedPlatforms: { instagram: true, x: false, pinterest: false },
+      supportedPlatforms: { instagram: true, x: false, pinterest: false, pixiv: false },
       userscripts: [],
       manifest: null,
       platform: 'instagram',
@@ -1396,6 +1532,7 @@
       if (p.collection_name) cols.add(String(p.collection_name));
       if (p.folder_name) cols.add(String(p.folder_name));
       if (p.board_name) cols.add(String(p.board_name));
+      for (const bt of p.bookmark_tags || []) if (bt) cols.add(String(bt));
       return Array.from(cols);
     }
 
@@ -1413,12 +1550,26 @@
       if (plat === 'pinterest') {
         return `https://www.pinterest.com/pin/${encodeURIComponent(code)}/`;
       }
+      if (plat === 'pixiv') {
+        if (p.work_kind === 'novel' || code.startsWith('novel_')) {
+          return `https://www.pixiv.net/novel/show.php?id=${encodeURIComponent(code.replace(/^novel_/, ''))}`;
+        }
+        return `https://www.pixiv.net/artworks/${encodeURIComponent(code)}`;
+      }
       const kind = (p.sources || []).includes('reel') ? 'reel' : 'p';
       return `https://www.instagram.com/${kind}/${encodeURIComponent(code)}/`;
     }
 
+    function resolvePreviewUrl(rawUrl) {
+      const u = String(rawUrl || '');
+      if (state.hubMode && /^https:\/\/[is]\.pximg\.net\//i.test(u)) {
+        return `/api/pixiv-img?url=${encodeURIComponent(u)}`;
+      }
+      return u;
+    }
+
     function getMediaThumb(m) {
-      return m.thumbnail_url || m.url || m.base_url || '';
+      return resolvePreviewUrl(m.thumbnail_url || m.url || m.base_url || '');
     }
 
     function isMediaSelected(post, m) {
@@ -1547,7 +1698,7 @@
         return;
       }
       const t = getT();
-      const map = { instagram: t.platInstagram, x: t.platX, pinterest: t.platPinterest };
+      const map = { instagram: t.platInstagram, x: t.platX, pinterest: t.platPinterest, pixiv: t.platPixiv };
       badge.className = `platform-badge ${state.platform}`;
       badge.textContent = map[state.platform] || t.platInstagram;
       badge.style.display = 'inline-flex';
@@ -1605,8 +1756,9 @@
       $('#igOpts').style.display = plat === 'instagram' ? 'inline-flex' : 'none';
       $('#xOpts').style.display = plat === 'x' ? 'inline-flex' : 'none';
       $('#pinOpts').style.display = plat === 'pinterest' ? 'inline-flex' : 'none';
+      $('#pixivOpts').style.display = plat === 'pixiv' ? 'inline-flex' : 'none';
       $('#igAdvOpts').style.display = plat === 'instagram' ? 'inline-flex' : 'none';
-      $('#cookiesOptWrap').style.display = plat === 'pinterest' ? 'none' : 'inline-flex';
+      $('#cookiesOptWrap').style.display = (plat === 'pinterest' || plat === 'pixiv') ? 'none' : 'inline-flex';
 
       const notice = $('#platformNoticeBanner');
       if (state.manifest && state.hubMode && !isCurrentPlatformDownloadReady()) {
@@ -1694,6 +1846,16 @@
       $('#lblPinSaveMeta').textContent = t.lblPinSaveMeta;
       $('#tipPinSaveMeta').title = t.tipPinSaveMeta;
 
+      // Pixiv options
+      $('#lblPixivUgoira').textContent = t.lblPixivUgoira;
+      const pxU = $('#optPixivUgoira').options;
+      pxU[0].textContent = t.pixivUgoiraMp4;
+      pxU[1].textContent = t.pixivUgoiraGif;
+      pxU[2].textContent = t.pixivUgoiraZip;
+      $('#lblPixivSplit').textContent = t.lblPixivSplit;
+      $('#lblPixivGroupTag').textContent = t.lblPixivGroupTag;
+      $('#lblPixivSaveMeta').textContent = t.lblPixivSaveMeta;
+
       // Advanced
       $('#advToggleBtn').textContent = state.showAdv ? t.advOpen : t.advClosed;
       $('#lblDryRun').textContent = t.lblDryRun;
@@ -1768,7 +1930,13 @@
       sel.innerHTML = '';
       const allOpt = document.createElement('option');
       allOpt.value = 'all';
-      const allLabel = state.platform === 'x' ? t.colAllX : state.platform === 'pinterest' ? t.colAllPin : t.colAll;
+      const allLabel = state.platform === 'x'
+        ? t.colAllX
+        : state.platform === 'pinterest'
+        ? t.colAllPin
+        : state.platform === 'pixiv'
+        ? t.colAllPixiv
+        : t.colAll;
       allOpt.textContent = `${allLabel} (${cols.size})`;
       sel.appendChild(allOpt);
       for (const c of Array.from(cols).sort()) {
@@ -1802,6 +1970,10 @@
       if (plat === 'pinterest') {
         if (tab === 'board') return Boolean(p.board_name || p.collection_name) || sources.includes('board');
         return sources.includes(tab) || tab === 'pin';
+      }
+      if (plat === 'pixiv') {
+        const cat = p.is_masked ? 'masked' : (p.category || p.product_type || 'illust');
+        return cat === tab;
       }
       return sources.includes(tab);
     }
@@ -1837,6 +2009,13 @@
         if (state.typeFilter === 'text' && (p.media || []).length > 0) return false;
         if (state.typeFilter === 'article' && !isArticlePost(p)) return false;
         if (state.typeFilter === 'quote' && !p.is_quote && !p.quoted_post) return false;
+        if (plat === 'pixiv') {
+          if (state.typeFilter === 'public' && p.bookmark_private) return false;
+          if (state.typeFilter === 'private' && !p.bookmark_private) return false;
+          if (state.typeFilter === 'r18' && !(Number(p.x_restrict || 0) > 0)) return false;
+          if (state.typeFilter === 'sfw' && Number(p.x_restrict || 0) > 0) return false;
+          if (state.typeFilter === 'no_ai' && Number(p.ai_type || 0) === 2) return false;
+        }
 
         if (q) {
           const hay = [
@@ -1847,6 +2026,8 @@
             getPostPrimaryCollection(p),
             p.title || '',
             getPostText(p),
+            (p.tags || []).join(' '),
+            (p.bookmark_tags || []).join(' '),
             p.quoted_post?.text || '',
           ].join(' ').toLowerCase();
           if (!hay.includes(q)) return false;
@@ -2019,6 +2200,47 @@
         b.className = 'badge live';
         b.textContent = t.badgeLivestream;
         badges.appendChild(b);
+      }
+      if (state.platform === 'pixiv') {
+        if (p.is_masked || p.category === 'masked') {
+          const b = document.createElement('span');
+          b.className = 'badge warn';
+          b.textContent = t.badgeMasked;
+          badges.appendChild(b);
+        } else if (p.category === 'ugoira') {
+          const b = document.createElement('span');
+          b.className = 'badge ok';
+          b.textContent = t.badgeUgoira;
+          badges.appendChild(b);
+        } else if (p.category === 'manga') {
+          const b = document.createElement('span');
+          b.className = 'badge reply';
+          b.textContent = t.badgeManga;
+          badges.appendChild(b);
+        } else if (p.category === 'novel') {
+          const b = document.createElement('span');
+          b.className = 'badge article';
+          b.textContent = t.badgeNovel;
+          badges.appendChild(b);
+        }
+        if (p.bookmark_private) {
+          const b = document.createElement('span');
+          b.className = 'badge priv';
+          b.textContent = t.badgePrivate;
+          badges.appendChild(b);
+        }
+        if (Number(p.x_restrict || 0) > 0) {
+          const b = document.createElement('span');
+          b.className = 'badge r18';
+          b.textContent = Number(p.x_restrict) === 2 ? 'R-18G' : 'R-18';
+          badges.appendChild(b);
+        }
+        if (Number(p.ai_type || 0) === 2) {
+          const b = document.createElement('span');
+          b.className = 'badge';
+          b.textContent = t.badgeAi;
+          badges.appendChild(b);
+        }
       }
     }
 
@@ -2332,7 +2554,10 @@
       } else {
         const img = document.createElement('img');
         img.referrerPolicy = 'no-referrer';
-        img.src = m.url || m.base_url || m.thumbnail_url || '';
+        const rawSrc = m.type === 'ugoira'
+          ? (m.thumbnail_url || '')
+          : (m.url || m.base_url || m.thumbnail_url || '');
+        img.src = resolvePreviewUrl(rawSrc);
         slide.appendChild(img);
         if (m.missing_url) {
           const note = document.createElement('div');
@@ -2355,6 +2580,64 @@
         h.className = 'modal-article-title';
         h.textContent = post.title;
         body.appendChild(h);
+      }
+
+      // Pixiv work tags & bookmark tags display
+      if ((Array.isArray(post.tags) && post.tags.length > 0) || (Array.isArray(post.bookmark_tags) && post.bookmark_tags.length > 0)) {
+        const tagsBar = document.createElement('div');
+        tagsBar.className = 'modal-tags-bar';
+        for (const bt of post.bookmark_tags || []) {
+          const sp = document.createElement('span');
+          sp.className = 'modal-tag-chip bm';
+          sp.textContent = `📌 ${bt}`;
+          tagsBar.appendChild(sp);
+        }
+        for (const tg of post.tags || []) {
+          const sp = document.createElement('span');
+          sp.className = 'modal-tag-chip';
+          sp.textContent = `#${tg}`;
+          tagsBar.appendChild(sp);
+        }
+        body.appendChild(tagsBar);
+      }
+
+      // Pixiv deleted / masked work trace helper
+      if (post.is_masked) {
+        const numId = getPostId(post).replace(/^novel_/, '');
+        const box = document.createElement('div');
+        box.className = 'trace-box';
+        const ttl = document.createElement('div');
+        ttl.style.fontWeight = '700';
+        ttl.textContent = t.modalPixivDeletedTitle;
+        const dsc = document.createElement('div');
+        dsc.textContent = t.modalPixivDeletedDesc;
+        const links = document.createElement('div');
+        links.className = 'trace-links';
+        const traceSites = [
+          ['Danbooru', `https://danbooru.donmai.us/posts?tags=pixiv:${encodeURIComponent(numId)}`],
+          ['Gelbooru', `https://gelbooru.com/index.php?page=post&s=list&tags=pixiv_id:${encodeURIComponent(numId)}`],
+          ['Wayback Machine', `https://web.archive.org/web/*/https://www.pixiv.net/artworks/${encodeURIComponent(numId)}`],
+          ['Google ID', `https://www.google.com/search?q=%22${encodeURIComponent(numId)}%22+pixiv`],
+        ];
+        for (const [name, href] of traceSites) {
+          const a = document.createElement('a');
+          a.href = href;
+          a.target = '_blank';
+          a.rel = 'noreferrer';
+          a.textContent = `🔎 ${name}`;
+          links.appendChild(a);
+        }
+        box.append(ttl, dsc, links);
+        body.appendChild(box);
+      }
+
+      if (post.novel_content) {
+        const novEl = document.createElement('div');
+        novEl.className = 'modal-caption';
+        novEl.style.maxHeight = '320px';
+        novEl.style.overflow = 'auto';
+        novEl.textContent = String(post.novel_content).slice(0, 4000);
+        body.appendChild(novEl);
       }
 
       if (media.length === 0) {
@@ -2737,6 +3020,15 @@
           ...base,
           split_folders: $('#optPinSplit').checked,
           save_metadata: $('#optPinSaveMeta').checked,
+        };
+      }
+      if (state.platform === 'pixiv') {
+        return {
+          ...base,
+          ugoira_format: $('#optPixivUgoira').value,
+          split_folders: $('#optPixivSplit').checked,
+          group_by_tag: $('#optPixivGroupTag').checked,
+          save_metadata: $('#optPixivSaveMeta').checked,
         };
       }
       return {

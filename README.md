@@ -2,7 +2,7 @@
 
 # 📦 Media Manifest Archiver
 
-**Local-first social media archiving for Instagram, X / Twitter & Pinterest: capture in your real browser → pick visually in a local Control Hub → archive in full quality.**
+**Local-first social media archiving for Instagram, X / Twitter, Pinterest & Pixiv: capture in your real browser → pick visually in a local Control Hub → archive in full quality.**
 
 ![Bilingual](https://img.shields.io/badge/UI-EN%20%7C%20中文-blue?style=flat-square)
 ![Local First](https://img.shields.io/badge/Privacy-100%25%20Local-success?style=flat-square)
@@ -27,9 +27,10 @@ Instead of sending links or cookies to a third-party website (or logging into an
   userscript/ig-archiver.user.js        (IG)  →  http://127.0.0.1:18765 (serve.py)   →   downloader/ig_download.py        (IG/)
   userscript/x-archiver.user.js         (X)      • Multi-platform visual Hub UI           downloader/x_download.py         (X/)
   userscript/pinterest-archiver.user.js (Pin)    • Per-slide & per-board filters          downloader/pinterest_download.py (Pinterest/)
-  • Passive GraphQL/Resource capture             • Persistent background jobs & retry     • Concurrent CDN + yt-dlp/ffmpeg
+  userscript/pixiv-archiver.user.js     (Pixiv)  • On-Disk badge & New-Only filter        downloader/pixiv_download.py     (Pixiv/)
+  • Passive GraphQL/Resource/AJAX capture        • Persistent background jobs & retry     • Concurrent CDN + yt-dlp/ffmpeg
   • IndexedDB + 429 circuit breaker              • Local userscript 1-click installer     • Disk-truth dedup & resume
-  • One-click "Send to Hub"                      • Offline JSON import/export fallback    • Markdown + offline HTML reader
+  • One-click "Send to Hub" + Incremental mode   • Pixiv local Referer preview proxy      • Markdown + offline HTML + Ugoira MP4
 ```
 
 | Component | Purpose | Requirements |
@@ -38,11 +39,13 @@ Instead of sending links or cookies to a third-party website (or logging into an
 | **`userscript/ig-archiver.user.js`** | Instagram Profile (`Posts/Reels/Tagged/Stories`) & isolated `Saves` capture + opt-in incremental mode (`v2.13.0`) | Desktop browser + Tampermonkey |
 | **`userscript/x-archiver.user.js`** | X / Twitter Profile (`Posts/Replies/Reposts/Articles/Media`) & `History` (`Bookmarks`/`Likes`) + opt-in incremental mode (`v1.4.0`) | Desktop browser + Tampermonkey |
 | **`userscript/pinterest-archiver.user.js`** | Pinterest `Current Board` (strictly isolated per board) & `Profile` (`Unorganized/All Pins`, `All Boards`, `Created`) + opt-in incremental mode (`v1.2.0`) | Desktop browser + Tampermonkey |
-| **`downloader/serve.py`** | Local-only (`127.0.0.1:18765`) multi-platform Hub server (`v3.3`, stdlib only, read-only local disk-ID scanner) | Python 3.10+ |
+| **`userscript/pixiv-archiver.user.js`** | Pixiv `Artist Works` & `Bookmarks` (`Illust / Manga / Ugoira / Novel / Collections`, Public & Private, Bookmark Tags, Deleted/Masked tracking, Incremental mode) (`v1.0.0`) | Desktop browser + Tampermonkey |
+| **`downloader/serve.py`** | Local-only (`127.0.0.1:18765`) multi-platform Hub server (`v3.4`, stdlib only, disk-ID scanner & Pixiv Referer preview proxy) | Python 3.10+ |
 | **`picker/index.html`** | Multi-platform Control Hub UI (also works offline via file drag-and-drop) | Any modern browser |
 | **`downloader/ig_download.py`** | Instagram concurrent CDN + `yt-dlp`/`ffmpeg` engine + `captions.md` (`downloader/IG/<user>/`) | Python 3.10+ (`yt-dlp` & `ffmpeg` for 1080p HD) |
 | **`downloader/x_download.py`** | X / Twitter multi-res media + `timeline.md` + Grid/Timeline offline `timeline.html` + X Articles reader (`downloader/X/<user>/`) | Python 3.10+ (optional `yt-dlp` for livestreams) |
 | **`downloader/pinterest_download.py`** | Pinterest `originals` HD images + video pins + per-board sorting + `pins.md` index (`downloader/Pinterest/<user>/`) | Python 3.10+ (optional `yt-dlp` for HLS video pins) |
+| **`downloader/pixiv_download.py`** | Pixiv HD originals + Ugoira→MP4/GIF (`ffmpeg`) + offline Novel reader + `gallery.html` + `archive_meta.json` + `deleted_works.md` (`downloader/Pixiv/<user>/`) | Python 3.10+ (optional `ffmpeg` for Ugoira MP4/GIF) |
 
 ---
 
@@ -61,6 +64,7 @@ Instead of sending links or cookies to a third-party website (or logging into an
 [![Install IG Userscript](https://img.shields.io/badge/Tampermonkey-Install%20IG%20Script-00485B?style=for-the-badge&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js)
 [![Install X Userscript](https://img.shields.io/badge/Tampermonkey-Install%20X%20Script-0284c7?style=for-the-badge&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/x-archiver.user.js)
 [![Install Pinterest Userscript](https://img.shields.io/badge/Tampermonkey-Install%20Pinterest%20Script-e11d48?style=for-the-badge&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/pinterest-archiver.user.js)
+[![Install Pixiv Userscript](https://img.shields.io/badge/Tampermonkey-Install%20Pixiv%20Script-0096fa?style=for-the-badge&logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/pixiv-archiver.user.js)
 
 > [!TIP]
 > **Local instant install/update (no GitHub push needed):** When the Local Control Hub (`start.bat` / `start.sh`) is running, click **`🧩 Install/Update Script...`** in the Hub header (or on the welcome screen) to install/update directly from your local `userscript/*.user.js` files.
@@ -127,6 +131,11 @@ Your browser opens **`http://127.0.0.1:18765/`** showing `Python`, `yt-dlp`, and
    * Promoted/ad pins are automatically filtered out; multi-page Story/Idea Pins and direct MP4 Video Pins are extracted alongside `originals` full-resolution images.
 2. **Profile Pins (Card 2):** Open any user profile (`/<username>/_saved/` or `/<username>/_created/`) → scroll slightly → click **`1. Fetch Profile`** → **`2. Send to Hub`**.
 
+#### 🎨 Pixiv (`pixiv.net/users/<uid>/artworks` or `/users/<uid>/bookmarks/...`)
+1. **Artist Works (Card 1):** Open any artist page → choose **Illusts / Manga / Ugoira / Novels** → click **`1. Fetch Works`** → **`2. Send to Hub`**.
+2. **Bookmarks (Card 2):** Open your bookmarks (`/artworks`, `/novels`, `/collections`) → choose **Public (`rest=show`) / Private (`rest=hide`)**, optional **Bookmark Tag**, and categories (**Illusts / Manga / Ugoira / Novels / Collections**) → click **`1. Fetch Bookmarks`** → **`2. Send to Hub`**.
+   * Deleted/private (`isMasked: true`) bookmarks are isolated cleanly into the **Deleted/Private** tab with one-click external trace links (Danbooru, Gelbooru, Wayback Machine, Google) and exported to `deleted_works.md`.
+
 ### 3. Pick & Archive in the Hub
 * **Instagram** (`downloader/IG/<username>/`): expanded per-slide carousel picking, `Prefer 1080p HD Video`, `Sort into Subfolders` (`posts/`, `reels/`, `tagged/`, `saved/<collection>/`, `stories/`), and `Export Captions (captions.md)`.
 * **X / Twitter** (`downloader/X/<username>/`):
@@ -135,6 +144,7 @@ Your browser opens **`http://127.0.0.1:18765/`** showing `Python`, `yt-dlp`, and
   * **Offline `timeline.html` reader:** Dual **Grid View** (with fullscreen lightbox & keyboard navigation) ↔ **Timeline View** (preserving natural aspect ratios), category filters, month jump dropdown, and instant search.
   * **Offline X Articles:** Each article is saved in `articles/YYYY-MM-DD_<id>_<title>/` with `article.md`, `index.html`, and `./assets/`.
 * **Pinterest** (`downloader/Pinterest/<username>/`): filter by board dropdown or image/video type, preview original source links in the modal, `Sort by Board` (`<Board Name>/` or `unsorted/`), and `Export Pin Index (pins.md)`.
+* **Pixiv** (`downloader/Pixiv/<user>/`): tabs for **Illusts / Manga / Ugoira / Novels / Deleted·Private**, filters for **Public / Private / R-18 / SFW / Hide AI** and **Bookmark Tags**, local Referer preview proxy (zero broken `pximg.net` thumbnails), Ugoira default export to **MP4** (or GIF/ZIP), offline Novel HTML+Markdown reader, interactive offline **`gallery.html`** (tag cloud, multi-tag filtering, MP4 hover playback, lightbox), incremental **`archive_meta.json`** (preserving custom `ai_tags` for future local asset managers), `works.md` & `deleted_works.md`.
 * **Incremental Updates (All 3 Platforms — Zero Saved JSON Needed):**
   * When you return months later, the Hub automatically scans `downloader/<IG|X|Pinterest>/<username>/` (read-only) and marks existing items with **`✓ On Disk`**, unlocking **`New Only (N)`** filter and **`Uncheck On-Disk`** one-click button.
   * Check **`New only`** (`增量抓新增`, default OFF) in any userscript before fetching to query your local folder + cache IDs and automatically stop paging once already-archived items are reached.
@@ -155,6 +165,9 @@ python x_download.py "x_username_manifest.json" --export-mode html --image-size 
 
 # Pinterest
 python pinterest_download.py "pinterest_username_board_manifest.json" --split-folders --save-metadata
+
+# Pixiv
+python pixiv_download.py "pixiv_bookmarks_manifest.json" --ugoira-format mp4 --split-folders --save-metadata
 ```
 
 <details>
@@ -188,6 +201,16 @@ python pinterest_download.py "pinterest_username_board_manifest.json" --split-fo
 | `--save-metadata` | off | Write `pins.md` index with titles, descriptions, board names, source links & local links |
 | `--dry-run` / `--force` / `--only-codes` | off | Preview, force overwrite, or retry specific Pin IDs |
 | `--workers N` / `--out-dir PATH` | `6` / default | Concurrency and optional custom output directory (`downloader/Pinterest/<user>/`) |
+
+**Pixiv (`pixiv_download.py`):**
+| Flag | Default | Description |
+| :--- | :---: | :--- |
+| `--ugoira-format {mp4,gif,zip}` | `mp4` | Ugoira animation output format (`mp4` / `gif` via `ffmpeg`, or raw `zip` + `frames.json`) |
+| `--split-folders` | off | Sort into `illustrations/`, `manga/`, `ugoira/`, `novels/` (and `private/` for private bookmarks) |
+| `--group-by-tag` | off | Also group bookmarks under `tagged/<Bookmark Tag>/` subfolders |
+| `--save-metadata` | off | Write `works.md`, incremental `archive_meta.json` (preserves `ai_tags`), and interactive offline `gallery.html` |
+| `--dry-run` / `--force` / `--only-codes` | off | Preview, force overwrite, or retry specific work IDs |
+| `--workers N` / `--out-dir PATH` | `4` / default | Concurrency and optional custom output directory (`downloader/Pixiv/<user>/`) |
 
 </details>
 
@@ -243,14 +266,16 @@ IG_Archiver/
 ├── userscript/
 │   ├── ig-archiver.user.js          # Instagram capture (v2.13.0)
 │   ├── x-archiver.user.js           # X / Twitter capture (v1.4.0)
-│   └── pinterest-archiver.user.js   # Pinterest capture (v1.2.0)
+│   ├── pinterest-archiver.user.js   # Pinterest capture (v1.2.0)
+│   └── pixiv-archiver.user.js       # Pixiv capture (v1.0.0)
 ├── picker/
 │   └── index.html                   # Multi-platform Local Control Hub & offline picker
 ├── downloader/
-│   ├── serve.py                     # Local-only (127.0.0.1) Hub server (v3.3, stdlib only)
+│   ├── serve.py                     # Local-only (127.0.0.1) Hub server (v3.4, stdlib only)
 │   ├── ig_download.py               # Instagram CDN + yt-dlp engine -> downloader/IG/<user>/
 │   ├── x_download.py                # X / Twitter media + MD/HTML archiver -> downloader/X/<user>/
-│   └── pinterest_download.py        # Pinterest originals + video + pins.md -> downloader/Pinterest/<user>/
+│   ├── pinterest_download.py        # Pinterest originals + video + pins.md -> downloader/Pinterest/<user>/
+│   └── pixiv_download.py            # Pixiv originals + Ugoira MP4 + Novels + gallery.html -> downloader/Pixiv/<user>/
 ├── tests/                           # Automated unit & integration test suite + fixtures
 ├── ROADMAP.md                       # Milestone plan (M0 → M4)
 └── LICENSE                          # MIT

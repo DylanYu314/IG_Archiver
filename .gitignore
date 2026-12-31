@@ -9,6 +9,7 @@ downloads/
 downloader/IG/
 downloader/X/
 downloader/Pinterest/
+downloader/Pixiv/
 
 # Python / OS / Editor
 __pycache__/

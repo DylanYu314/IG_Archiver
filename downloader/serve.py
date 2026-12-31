@@ -21,6 +21,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 import webbrowser
 from datetime import datetime, timezone
@@ -28,11 +30,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-HUB_VERSION = "3.3"
+HUB_VERSION = "3.4"
 MEDIA_EXTS = {
     ".jpg", ".jpeg", ".png", ".webp", ".gif",
     ".mp4", ".mov", ".webm", ".mkv",
 }
+PIXIV_EXTS = MEDIA_EXTS | {".zip"}
 IG_EPOCH_MS = 1314220021721
 IG_UTC_PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_UTC(?:$|_)")
 IG_SAVED_CODE_RE = re.compile(
@@ -44,6 +47,9 @@ X_STEM_RE = re.compile(
 X_ARTICLE_DIR_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|no_date)_(\d{5,22})(?:_|$)")
 X_STATUS_URL_RE = re.compile(r"/status/(\d{5,22})\b")
 PIN_STEM_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}_|pin_)(\d{5,22})(?:_\d{2})?$")
+PIXIV_STEM_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}_|no_date_)(\d{5,22})(?:_p\d+|_ugoira)?$")
+PIXIV_NOVEL_DIR_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|no_date)_(\d{5,22})(?:_|$)")
+PIXIV_PROXY_HOSTS = {"i.pximg.net", "s.pximg.net"}
 DOWNLOADER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = DOWNLOADER_DIR.parent
 PICKER_HTML = REPO_ROOT / "picker" / "index.html"
@@ -68,6 +74,12 @@ PLATFORM_CONFIG: dict[str, dict[str, str]] = {
         "script": "pinterest_download.py",
         "default_user": "pinterest_user",
     },
+    "pixiv": {
+        "folder": "Pixiv",
+        "tag": "Pixiv",
+        "script": "pixiv_download.py",
+        "default_user": "pixiv_user",
+    },
 }
 
 PLATFORM_ALIASES = {
@@ -77,6 +89,7 @@ PLATFORM_ALIASES = {
     "twitter": "x",
     "pinterest": "pinterest",
     "pin": "pinterest",
+    "pixiv": "pixiv",
 }
 
 MANIFESTS: dict[str, dict] = {}
@@ -136,6 +149,15 @@ def scan_local_archive(platform: str, username: str) -> dict[str, set]:
                         if (art_dir / "index.html").is_file() or (art_dir / "article.md").is_file():
                             found_ids.add(m.group(1))
 
+            if plat == "pixiv" and cur_dir.name == "novels":
+                for dname in dirnames:
+                    m = PIXIV_NOVEL_DIR_RE.match(dname)
+                    if m:
+                        nov_dir = cur_dir / dname
+                        if (nov_dir / "index.html").is_file() or (nov_dir / "novel.md").is_file():
+                            found_ids.add(m.group(1))
+                            found_ids.add(f"novel_{m.group(1)}")
+
             for fname in filenames:
                 fpath = cur_dir / fname
                 if plat == "instagram" and fname == ".ytdlp_index.json":
@@ -163,7 +185,8 @@ def scan_local_archive(platform: str, username: str) -> dict[str, set]:
                     continue
 
                 ext = fpath.suffix.lower()
-                if ext not in MEDIA_EXTS:
+                valid_exts = PIXIV_EXTS if plat == "pixiv" else MEDIA_EXTS
+                if ext not in valid_exts:
                     continue
                 try:
                     if fpath.stat().st_size <= 0:
@@ -192,6 +215,10 @@ def scan_local_archive(platform: str, username: str) -> dict[str, set]:
                         found_ids.add(m.group(1))
                 elif plat == "pinterest":
                     m = PIN_STEM_RE.match(stem)
+                    if m:
+                        found_ids.add(m.group(1))
+                elif plat == "pixiv":
+                    m = PIXIV_STEM_RE.match(stem)
                     if m:
                         found_ids.add(m.group(1))
     except Exception:
@@ -310,6 +337,11 @@ def summarize_manifest_label(data: dict) -> str:
         if len(boards) > 1:
             return f"[{tag}] @{user} · {len(boards)} boards"
 
+    if platform == "pixiv":
+        if mode == "bookmarks":
+            return f"[{tag}] Bookmarks ({user})"
+        return f"[{tag}] {user}"
+
     return f"[{tag}] @{user}"
 
 
@@ -406,6 +438,28 @@ def build_downloader_cmd(
             cmd.extend(["--only-codes", ",".join(only_codes)])
         try:
             workers = max(1, min(16, int(opts.get("workers", 6))))
+            cmd.extend(["--workers", str(workers)])
+        except (TypeError, ValueError):
+            pass
+
+    elif plat == "pixiv":
+        ufmt = str(opts.get("ugoira_format") or "mp4").strip().lower()
+        if ufmt in ("mp4", "gif", "zip"):
+            cmd.extend(["--ugoira-format", ufmt])
+        if opts.get("split_folders", True):
+            cmd.append("--split-folders")
+        if opts.get("group_by_tag"):
+            cmd.append("--group-by-tag")
+        if opts.get("save_metadata", True):
+            cmd.append("--save-metadata")
+        if opts.get("dry_run"):
+            cmd.append("--dry-run")
+        if opts.get("force"):
+            cmd.append("--force")
+        if only_codes:
+            cmd.extend(["--only-codes", ",".join(only_codes)])
+        try:
+            workers = max(1, min(12, int(opts.get("workers", 4))))
             cmd.extend(["--workers", str(workers)])
         except (TypeError, ValueError):
             pass
@@ -594,6 +648,7 @@ def build_handler(port: int):
         "https://x.com",
         "https://twitter.com",
         "https://www.pinterest.com",
+        "https://www.pixiv.net",
     }
 
     def is_allowed_capture_origin(origin: str) -> bool:
@@ -710,6 +765,40 @@ def build_handler(port: int):
                     },
                     allow_capture=True,
                 )
+                return
+
+            if path == "/api/pixiv-img":
+                raw_url = str((qs.get("url") or [""])[0]).strip()
+                u = urlparse(raw_url)
+                if u.scheme != "https" or (u.hostname or "").lower() not in PIXIV_PROXY_HOSTS:
+                    self._send_json(403, {"ok": False, "error": "Only official pximg.net HTTPS image URLs allowed"})
+                    return
+                try:
+                    req = urllib.request.Request(
+                        raw_url,
+                        headers={
+                            "User-Agent": (
+                                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+                            ),
+                            "Referer": "https://www.pixiv.net/",
+                        },
+                    )
+                    with urllib.request.urlopen(req, timeout=15) as resp:
+                        data = resp.read()
+                        ctype = resp.headers.get("Content-Type") or "image/jpeg"
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Cache-Control", "private, max-age=3600")
+                    self.end_headers()
+                    self.wfile.write(data)
+                except urllib.error.HTTPError as exc:
+                    self.send_response(exc.code)
+                    self.end_headers()
+                except Exception:
+                    self.send_response(502)
+                    self.end_headers()
                 return
 
             if path == "/api/known-ids":
@@ -1051,7 +1140,7 @@ def main():
     print("=" * 56)
     print(f"  Media Manifest Hub — Local Control Server (v{HUB_VERSION})")
     print(f"  URL: {url}")
-    print("  Supported folders: downloader/IG/ | downloader/X/ | downloader/Pinterest/")
+    print("  Supported folders: downloader/IG/ | downloader/X/ | downloader/Pinterest/ | downloader/Pixiv/")
     print("  Live download logs will appear both here and in Hub UI.")
     print("  Press Ctrl+C to stop.")
     print("=" * 56, flush=True)

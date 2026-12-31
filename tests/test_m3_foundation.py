@@ -304,19 +304,21 @@ class TestServeV3MultiPlatform(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             html = resp.read().decode("utf-8")
             self.assertIn("Media Manifest Hub", html)
-            self.assertIn("EXPECTED_HUB_VERSION = '3.3'", html)
+            self.assertIn("EXPECTED_HUB_VERSION = '3.4'", html)
 
         code, _, data = http_json(f"{self.base}/api/health")
         self.assertEqual(code, 200)
         self.assertTrue(data["ok"])
-        self.assertEqual(data["hub_version"], "3.3")
+        self.assertEqual(data["hub_version"], "3.4")
         self.assertTrue(data["supported_platforms"]["instagram"])
         self.assertTrue(data["supported_platforms"]["x"])
         self.assertTrue(data["supported_platforms"]["pinterest"])
+        self.assertTrue(data["supported_platforms"]["pixiv"])
         script_names = {s["filename"] for s in data.get("userscripts", [])}
         self.assertIn("ig-archiver.user.js", script_names)
         self.assertIn("x-archiver.user.js", script_names)
         self.assertIn("pinterest-archiver.user.js", script_names)
+        self.assertIn("pixiv-archiver.user.js", script_names)
 
     def test_local_userscript_install_endpoint_and_security(self):
         with urllib.request.urlopen(f"{self.base}/userscript/x-archiver.user.js", timeout=5) as resp:
@@ -340,6 +342,7 @@ class TestServeV3MultiPlatform(unittest.TestCase):
             "https://uk.pinterest.com",
             "https://www.pinterest.co.uk",
             "https://www.pinterest.jp",
+            "https://www.pixiv.net",
         ):
             req = urllib.request.Request(
                 f"{self.base}/api/manifest",

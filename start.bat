@@ -8,7 +8,7 @@ set "MISSING_YTDLP=0"
 set "MISSING_FFMPEG=0"
 
 echo ==================================================
-echo   Media Manifest Archiver - Environment Check (v3.3)
+echo   Media Manifest Archiver - Environment Check (v3.4)
 echo ==================================================
 echo.
 
@@ -57,7 +57,7 @@ if %MISSING_FFMPEG%==1 (
 
 echo.
 echo ==================================================
-echo   [1] Start Local Control Hub ^(Recommended - v3.3^)
+echo   [1] Start Local Control Hub ^(Recommended - v3.4^)
 echo   [2] Open Offline Picker ^(picker/index.html^)
 echo   [3] Open Terminal in downloader/ folder
 echo   [0] Exit
