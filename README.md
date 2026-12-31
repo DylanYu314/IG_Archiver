@@ -35,10 +35,10 @@ Instead of sending links or cookies to a third-party website (or logging into an
 | Component | Purpose | Requirements |
 | :--- | :--- | :--- |
 | **`start.bat` / `start.sh`** | Environment checker & one-click Local Control Hub launcher | Windows / macOS / Linux |
-| **`userscript/ig-archiver.user.js`** | Instagram Profile (`Posts/Reels/Tagged/Stories`) & isolated `Saves` capture (`v2.12.1`) | Desktop browser + Tampermonkey |
-| **`userscript/x-archiver.user.js`** | X / Twitter Profile (`Posts/Replies/Reposts/Articles/Media`) & `History` (`Bookmarks`/`Likes`) capture (`v1.3.0`) | Desktop browser + Tampermonkey |
-| **`userscript/pinterest-archiver.user.js`** | Pinterest `Current Board` (strictly isolated per board) & `Profile` (`Unorganized/All Pins`, `All Boards`, `Created`) capture (`v1.1.0`) | Desktop browser + Tampermonkey |
-| **`downloader/serve.py`** | Local-only (`127.0.0.1:18765`) multi-platform Hub server (`v3.2`, stdlib only) | Python 3.10+ |
+| **`userscript/ig-archiver.user.js`** | Instagram Profile (`Posts/Reels/Tagged/Stories`) & isolated `Saves` capture + opt-in incremental mode (`v2.13.0`) | Desktop browser + Tampermonkey |
+| **`userscript/x-archiver.user.js`** | X / Twitter Profile (`Posts/Replies/Reposts/Articles/Media`) & `History` (`Bookmarks`/`Likes`) + opt-in incremental mode (`v1.4.0`) | Desktop browser + Tampermonkey |
+| **`userscript/pinterest-archiver.user.js`** | Pinterest `Current Board` (strictly isolated per board) & `Profile` (`Unorganized/All Pins`, `All Boards`, `Created`) + opt-in incremental mode (`v1.2.0`) | Desktop browser + Tampermonkey |
+| **`downloader/serve.py`** | Local-only (`127.0.0.1:18765`) multi-platform Hub server (`v3.3`, stdlib only, read-only local disk-ID scanner) | Python 3.10+ |
 | **`picker/index.html`** | Multi-platform Control Hub UI (also works offline via file drag-and-drop) | Any modern browser |
 | **`downloader/ig_download.py`** | Instagram concurrent CDN + `yt-dlp`/`ffmpeg` engine + `captions.md` (`downloader/IG/<user>/`) | Python 3.10+ (`yt-dlp` & `ffmpeg` for 1080p HD) |
 | **`downloader/x_download.py`** | X / Twitter multi-res media + `timeline.md` + Grid/Timeline offline `timeline.html` + X Articles reader (`downloader/X/<user>/`) | Python 3.10+ (optional `yt-dlp` for livestreams) |
@@ -135,6 +135,9 @@ Your browser opens **`http://127.0.0.1:18765/`** showing `Python`, `yt-dlp`, and
   * **Offline `timeline.html` reader:** Dual **Grid View** (with fullscreen lightbox & keyboard navigation) ↔ **Timeline View** (preserving natural aspect ratios), category filters, month jump dropdown, and instant search.
   * **Offline X Articles:** Each article is saved in `articles/YYYY-MM-DD_<id>_<title>/` with `article.md`, `index.html`, and `./assets/`.
 * **Pinterest** (`downloader/Pinterest/<username>/`): filter by board dropdown or image/video type, preview original source links in the modal, `Sort by Board` (`<Board Name>/` or `unsorted/`), and `Export Pin Index (pins.md)`.
+* **Incremental Updates (All 3 Platforms — Zero Saved JSON Needed):**
+  * When you return months later, the Hub automatically scans `downloader/<IG|X|Pinterest>/<username>/` (read-only) and marks existing items with **`✓ On Disk`**, unlocking **`New Only (N)`** filter and **`Uncheck On-Disk`** one-click button.
+  * Check **`New only`** (`增量抓新增`, default OFF) in any userscript before fetching to query your local folder + cache IDs and automatically stop paging once already-archived items are reached.
 
 ---
 
@@ -238,13 +241,13 @@ IG_Archiver/
 ├── start.bat                        # Windows env check & Local Control Hub launcher
 ├── start.sh                         # macOS/Linux env check & Hub launcher
 ├── userscript/
-│   ├── ig-archiver.user.js          # Instagram capture (v2.12.1)
-│   ├── x-archiver.user.js           # X / Twitter capture (v1.3.0)
-│   └── pinterest-archiver.user.js   # Pinterest capture (v1.1.0)
+│   ├── ig-archiver.user.js          # Instagram capture (v2.13.0)
+│   ├── x-archiver.user.js           # X / Twitter capture (v1.4.0)
+│   └── pinterest-archiver.user.js   # Pinterest capture (v1.2.0)
 ├── picker/
 │   └── index.html                   # Multi-platform Local Control Hub & offline picker
 ├── downloader/
-│   ├── serve.py                     # Local-only (127.0.0.1) Hub server (v3.2, stdlib only)
+│   ├── serve.py                     # Local-only (127.0.0.1) Hub server (v3.3, stdlib only)
 │   ├── ig_download.py               # Instagram CDN + yt-dlp engine -> downloader/IG/<user>/
 │   ├── x_download.py                # X / Twitter media + MD/HTML archiver -> downloader/X/<user>/
 │   └── pinterest_download.py        # Pinterest originals + video + pins.md -> downloader/Pinterest/<user>/

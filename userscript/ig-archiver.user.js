@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Instagram Profile Manifest Archiver
 // @namespace    local.ig.archiver
-// @version      2.12.1
+// @version      2.13.0
 // @description  Two-card UI (Profile / Personal Saves) + direct Saved Collection API + IndexedDB + 429 protection + Local Control Hub bridge + bilingual EN/ZH (schema v2)
 // @match        https://www.instagram.com/*
 // @downloadURL  https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js
@@ -17,6 +17,7 @@
   'use strict';
   const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   const HUB_API_URL = 'http://127.0.0.1:18765/api/manifest';
+  const HUB_KNOWN_IDS_URL = 'http://127.0.0.1:18765/api/known-ids';
   const PAGE_DELAY_MIN = 550;
   const PAGE_DELAY_MAX = 1200;
   const DETAIL_DELAY_MIN = 2500;
@@ -63,6 +64,9 @@
       noConn: (b) => `${b} 响应未找到列表连接`,
       bucketDone: (b) => `${b}完成`,
       bucketAll: (b) => `${b}已全`,
+      bucketIncremental: (b, n) => `${b}增量+${n}(遇旧已停)`,
+      optIncremental: '增量抓新增',
+      optIncrementalTitle: '只抓新增内容：向本地总控台/缓存比对已有 ID，遇到连续旧内容自动停止翻页（默认关闭）',
       waitingTab: (list) => `待切页:${list}`,
       embedSummary: (f, t, m, r) => `Embed:${f}/${t}${m > 0 ? `,无直链:${m}` : ''}(剩${r})`,
       exported: (n) => `已导出 ${n} 条记录`,
@@ -155,6 +159,9 @@
       noConn: (b) => `No feed connection found for ${b}`,
       bucketDone: (b) => `${b} done`,
       bucketAll: (b) => `${b} complete`,
+      bucketIncremental: (b, n) => `${b} +${n} new (stopped at known)`,
+      optIncremental: 'New only',
+      optIncrementalTitle: 'Incremental mode: compare against local folder & cache IDs and stop once already-archived items are reached (default OFF)',
       waitingTab: (list) => `Open tab: ${list}`,
       embedSummary: (f, t, m, r) => `Embed:${f}/${t}${m > 0 ? `,no-url:${m}` : ''}(left ${r})`,
       exported: (n) => `Exported ${n} items`,
@@ -240,6 +247,7 @@
     tagged: new Map(),
     savedBuckets: new Map(), // key ('col:<id>' | 'all_posts') -> { id, name, items: Map }
     stories: new Map(),
+    restoredKnownIds: new Set(), // ONLY IDs restored from previous-session IndexedDB (never today's passive sniffs)
     collectionNames: new Map(),
     savedTemplates: new Map(),
     gqlTemplates: {
@@ -265,6 +273,7 @@
       posts: true,
       reels: true,
       tagged: false,
+      incremental: false,
       hydrate: false,
       embedBatch: 0,
     },
@@ -521,6 +530,9 @@
         state.expectedPostCount = rec.expected_post_count;
       }
       const res = restorePostsIntoBuckets(rec.posts);
+      for (const raw of rec.posts || []) {
+        if (raw && typeof raw.shortcode === 'string') state.restoredKnownIds.add(raw.shortcode);
+      }
       backfilled = res.backfilledTs;
       if (rec.saved_buckets_version === 2 && Array.isArray(rec.saved_buckets)) {
         for (const sb of rec.saved_buckets) {
@@ -528,6 +540,7 @@
           const bObj = getOrCreateSavedBucket(sb.key, sb.id || null, sb.name || 'all_saved');
           for (const raw of sb.posts) {
             if (!raw || typeof raw.shortcode !== 'string' || !Array.isArray(raw.media)) continue;
+            state.restoredKnownIds.add(raw.shortcode);
             let takenAt = typeof raw.taken_at === 'number' && raw.taken_at > 1000000000 ? raw.taken_at : null;
             let takenAtSource = raw.taken_at_source || (takenAt !== null ? 'api' : null);
             if (takenAt === null) {
@@ -745,6 +758,7 @@
       state.idbLoadedFor = null;
       for (const b of BUCKETS) state[b].clear();
       state.savedBuckets.clear();
+      state.restoredKnownIds.clear();
       state.savedTemplates.clear();
       state.gqlTemplates = { posts: null, reels: null, tagged: null, saved: null };
       state.gqlSeenCount = 0;
@@ -1796,11 +1810,58 @@
     }
   }
 
-  async function replaySavedRestBucket(tpl) {
+  function shouldStopIncrementalPage(page, newCount, knownCount) {
+    return knownCount > 0 && newCount === 0 && (page >= 2 || knownCount >= 6);
+  }
+
+  function fetchHubKnownState(username) {
+    return new Promise((resolve) => {
+      if (!username || typeof GM_xmlhttpRequest !== 'function') {
+        resolve({ ids: new Set(), timestamps: new Set() });
+        return;
+      }
+      const url = `${HUB_KNOWN_IDS_URL}?platform=instagram&username=${encodeURIComponent(username)}`;
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url,
+        timeout: 1500,
+        onload: (r) => {
+          try {
+            if (r.status >= 200 && r.status < 300) {
+              const data = JSON.parse(r.responseText);
+              if (data?.ok) {
+                resolve({
+                  ids: new Set(Array.isArray(data.ids) ? data.ids.map((x) => String(x)) : []),
+                  timestamps: new Set(Array.isArray(data.timestamps) ? data.timestamps.map((x) => Number(x)) : []),
+                });
+                return;
+              }
+            }
+          } catch (_) {}
+          resolve({ ids: new Set(), timestamps: new Set() });
+        },
+        onerror: () => resolve({ ids: new Set(), timestamps: new Set() }),
+        ontimeout: () => resolve({ ids: new Set(), timestamps: new Set() }),
+      });
+    });
+  }
+
+  function isKnownIgItem(knownState, parsed) {
+    if (!knownState || !parsed) return false;
+    if (knownState.ids && knownState.ids.has(parsed.shortcode)) return true;
+    if (knownState.timestamps && typeof parsed.taken_at === 'number' && knownState.timestamps.has(Math.floor(parsed.taken_at))) {
+      return true;
+    }
+    return false;
+  }
+
+  async function replaySavedRestBucket(tpl, knownState = null) {
     const bucketName = 'saved';
     const bKey = makeSavedBucketKey(tpl.collectionId);
+    const hasKnown = !!knownState && ((knownState.ids?.size || 0) > 0 || (knownState.timestamps?.size || 0) > 0);
+    const incremental = !!state.opts.incremental && hasKnown;
     const existingSize = state.savedBuckets.get(bKey)?.items.size || 0;
-    const shouldRestart = !!tpl.restartFromStart || !tpl.lastCursor || (!tpl.fullSweepDone && existingSize === 0);
+    const shouldRestart = incremental || !!tpl.restartFromStart || !tpl.lastCursor || (!tpl.fullSweepDone && existingSize === 0);
     if (!shouldRestart && (!tpl.hasNextPage || !tpl.lastCursor)) {
       return { ok: true, skippedDone: true };
     }
@@ -1810,6 +1871,7 @@
     if (cursor) seenCursors.add(cursor);
     let isRestartFirstPage = shouldRestart;
     let page = 0;
+    let totalNew = 0;
 
     while (!state.stopFlag && (isRestartFirstPage || cursor)) {
       page++;
@@ -1850,15 +1912,27 @@
       }
 
       const colMeta = { collectionName: tpl.collectionName || 'all_saved', collectionId: tpl.collectionId || null };
+      let newOnPage = 0;
+      let knownOnPage = 0;
       for (const entry of json.items || []) {
         const raw = entry?.media || entry;
         const parsed = parsePostItem(raw, 'saved', colMeta);
-        if (parsed) upsertIntoSavedBucket(bKey, parsed, tpl.collectionId || null, tpl.collectionName || 'all_saved');
+        if (parsed) {
+          if (incremental) {
+            if (isKnownIgItem(knownState, parsed)) knownOnPage++;
+            else { newOnPage++; totalNew++; }
+          }
+          upsertIntoSavedBucket(bKey, parsed, tpl.collectionId || null, tpl.collectionName || 'all_saved');
+        }
       }
       updateUI();
 
       isRestartFirstPage = false;
       tpl.restartFromStart = false;
+
+      if (incremental && shouldStopIncrementalPage(page, newOnPage, knownOnPage)) {
+        return { ok: true, incrementalStopped: true, addedNew: totalNew };
+      }
 
       const next = json.next_max_id ? String(json.next_max_id) : '';
       tpl.lastCursor = next || null;
@@ -1895,12 +1969,14 @@
     };
   }
 
-  async function replayGraphQLBucket(bucketName) {
+  async function replayGraphQLBucket(bucketName, knownState = null) {
     const t = getT();
     const tpl = state.gqlTemplates[bucketName];
     if (!tpl) return { ok: false, reason: t.missingTpl(bucketName) };
-    if (tpl.kind === 'rest') return replaySavedRestBucket(tpl);
+    if (tpl.kind === 'rest') return replaySavedRestBucket(tpl, knownState);
 
+    const hasKnown = !!knownState && ((knownState.ids?.size || 0) > 0 || (knownState.timestamps?.size || 0) > 0);
+    const incremental = !!state.opts.incremental && hasKnown;
     const savedBKey = bucketName === 'saved' ? (tpl.bucketKey || makeSavedBucketKey(tpl.collectionId)) : null;
     const bucketEmpty = bucketName === 'saved'
       ? (state.savedBuckets.get(savedBKey)?.items.size || 0) === 0
@@ -1912,6 +1988,7 @@
       state.posts.size < state.expectedPostCount;
 
     const shouldRestart =
+      incremental ||
       !!tpl.restartFromStart ||
       (!tpl.fullSweepDone && (bucketEmpty || (postsIncomplete && !tpl.hasNextPage)));
 
@@ -1924,6 +2001,7 @@
     if (cursor) seenCursors.add(cursor);
     let isRestartFirstPage = shouldRestart;
     let page = 0;
+    let totalNew = 0;
 
     while (!state.stopFlag && (isRestartFirstPage || cursor)) {
       page++;
@@ -1980,10 +2058,19 @@
         bucketName === 'saved'
           ? { collectionName: tpl.collectionName || 'all_saved', collectionId: tpl.collectionId || null, trustedTarget: true }
           : { trustedTarget: true };
+      let newOnPage = 0;
+      let knownOnPage = 0;
       for (const edge of connFound.conn.edges) {
         const raw = edge?.node?.media || edge?.node;
         const parsed = parsePostItem(raw, bucketName, replayMeta);
         if (parsed) {
+          if (incremental) {
+            const isPinned = Array.isArray(raw?.timeline_pinned_user_ids) && raw.timeline_pinned_user_ids.length > 0;
+            if (!isPinned) {
+              if (isKnownIgItem(knownState, parsed)) knownOnPage++;
+              else { newOnPage++; totalNew++; }
+            }
+          }
           if (bucketName === 'saved') {
             upsertIntoSavedBucket(savedBKey, parsed, tpl.collectionId || null, tpl.collectionName || 'all_saved');
           } else {
@@ -1995,6 +2082,10 @@
 
       isRestartFirstPage = false;
       tpl.restartFromStart = false;
+
+      if (incremental && shouldStopIncrementalPage(page, newOnPage, knownOnPage)) {
+        return { ok: true, incrementalStopped: true, addedNew: totalNew };
+      }
 
       const next = connFound.conn.page_info.end_cursor ? String(connFound.conn.page_info.end_cursor) : '';
       tpl.lastCursor = next || null;
@@ -2182,17 +2273,25 @@
     state.stopFlag = false;
     updateUI();
 
+    let knownState = null;
+    if (state.opts.incremental) {
+      knownState = await fetchHubKnownState(state.username || getUsernameFromPath());
+      for (const code of state.restoredKnownIds) knownState.ids.add(code);
+    }
+
     const msgs = [];
     let tripped = false;
     for (const bucket of ready) {
       if (state.stopFlag) break;
-      const r = await replayGraphQLBucket(bucket);
+      const r = await replayGraphQLBucket(bucket, knownState);
       if (!r.ok) {
         msgs.push(`${bucket}:${r.reason}`);
         if (r.tripped) {
           tripped = true;
           break;
         }
+      } else if (r.incrementalStopped) {
+        msgs.push(getT().bucketIncremental(bucket, r.addedNew || 0));
       } else if (r.skippedDone) {
         msgs.push(getT().bucketAll(bucket));
       } else {
@@ -2240,8 +2339,14 @@
     const tplKey = routeInfo.bucketKey || makeSavedBucketKey(targetColId);
     state.savedSendScope = 'current';
 
-    // Always start clean for this exact folder so stale/removed/polluted items can never linger
-    state.savedBuckets.delete(tplKey);
+    let knownState = null;
+    if (state.opts.incremental) {
+      knownState = await fetchHubKnownState(state.username || getUsernameFromPath());
+      for (const code of state.restoredKnownIds) knownState.ids.add(code);
+    } else {
+      // Full fetch: start clean for this exact folder so stale/removed items can never linger
+      state.savedBuckets.delete(tplKey);
+    }
     const tpl = buildDirectSavedRestTemplate(targetColId, targetColName);
     state.savedTemplates.set(tplKey, tpl);
     state.gqlTemplates.saved = tpl;
@@ -2250,7 +2355,7 @@
     state.stopFlag = false;
     updateUI();
 
-    const res = await replaySavedRestBucket(tpl);
+    const res = await replaySavedRestBucket(tpl, knownState);
 
     let extraMsg = '';
     if (res.ok && !res.tripped && state.opts.hydrate && !state.stopFlag) {
@@ -2271,7 +2376,10 @@
       setStatus(t.savedEmpty, 'warn', 'saved');
     } else {
       const label = tpl.collectionName || targetColName;
-      setStatus(t.savedDone(label, curItems.size) + extraMsg, 'success', 'saved');
+      const msg = res.incrementalStopped
+        ? t.bucketIncremental(label, res.addedNew || 0)
+        : t.savedDone(label, curItems.size);
+      setStatus(msg + extraMsg, 'success', 'saved');
     }
     updateUI();
   }
@@ -2484,6 +2592,12 @@
   let optPostsSpan = null;
   let optReelsSpan = null;
   let optTaggedSpan = null;
+  let optIncSpan = null;
+  let optIncLbl = null;
+  let optIncCb = null;
+  let optIncSavedSpan = null;
+  let optIncSavedLbl = null;
+  let optIncSavedCb = null;
   let gapNoticeWrap = null;
   let gapNoticeBtn = null;
   let gapNoticeBody = null;
@@ -2656,10 +2770,14 @@
     const cbPosts = makeCheckbox('Posts', 'posts');
     const cbReels = makeCheckbox('Reels', 'reels');
     const cbTagged = makeCheckbox('Tagged', 'tagged');
+    const cbInc = makeCheckbox('New only', 'incremental');
     optPostsSpan = cbPosts.span;
     optReelsSpan = cbReels.span;
     optTaggedSpan = cbTagged.span;
-    optRow.append(cbPosts.lbl, cbReels.lbl, cbTagged.lbl);
+    optIncSpan = cbInc.span;
+    optIncLbl = cbInc.lbl;
+    optIncCb = cbInc.cb;
+    optRow.append(cbPosts.lbl, cbReels.lbl, cbTagged.lbl, cbInc.lbl);
 
     const btnRowProfile = document.createElement('div');
     btnRowProfile.style.cssText = 'display:flex;gap:7px;';
@@ -2743,8 +2861,16 @@
     savedHubBtn.style.cssText = 'flex:1.15;padding:7px 10px;border:none;border-radius:8px;background:#7c3aed;color:#fff;cursor:pointer;font-weight:600;font-size:12px;';
     savedHubBtn.onclick = () => sendToHub('saved');
 
+    const savedOptRow = document.createElement('div');
+    savedOptRow.style.cssText = 'display:flex;align-items:center;gap:8px;';
+    const cbIncSaved = makeCheckbox('New only', 'incremental');
+    optIncSavedSpan = cbIncSaved.span;
+    optIncSavedLbl = cbIncSaved.lbl;
+    optIncSavedCb = cbIncSaved.cb;
+    savedOptRow.append(cbIncSaved.lbl);
+
     btnRowSaved.append(savedRunBtn, savedHubBtn);
-    cardSaved.append(savedMetaEl, scopeRow, btnRowSaved);
+    cardSaved.append(savedMetaEl, scopeRow, savedOptRow, btnRowSaved);
 
     cardTrack.append(cardProfile, cardSaved);
     viewport.appendChild(cardTrack);
@@ -2994,6 +3120,12 @@
     if (optPostsSpan) optPostsSpan.textContent = t.statPosts;
     if (optReelsSpan) optReelsSpan.textContent = t.statReels;
     if (optTaggedSpan) optTaggedSpan.textContent = t.statTagged;
+    if (optIncSpan) optIncSpan.textContent = t.optIncremental;
+    if (optIncLbl) optIncLbl.title = t.optIncrementalTitle;
+    if (optIncCb) optIncCb.checked = !!state.opts.incremental;
+    if (optIncSavedSpan) optIncSavedSpan.textContent = t.optIncremental;
+    if (optIncSavedLbl) optIncSavedLbl.title = t.optIncrementalTitle;
+    if (optIncSavedCb) optIncSavedCb.checked = !!state.opts.incremental;
     if (embedLabelNode) embedLabelNode.textContent = t.embedLabel;
     if (batchLabelNode) batchLabelNode.textContent = t.batchLabel;
     if (batchInput) batchInput.title = t.batchTitle;
@@ -3104,36 +3236,49 @@
     }
   }
 
-  resetIfUserChanged();
-  syncSavedRouteAutoEnable();
-  document.addEventListener('DOMContentLoaded', () => {
+  if (typeof globalThis !== 'undefined' && typeof globalThis.__IG_ARCHIVER_EXPOSE__ === 'function') {
+    globalThis.__IG_ARCHIVER_EXPOSE__({
+      I18N,
+      state,
+      shouldStopIncrementalPage,
+      isKnownIgItem,
+      parsePostItem,
+      buildManifestPayload,
+    });
+  }
+
+  if (typeof document !== 'undefined') {
     resetIfUserChanged();
     syncSavedRouteAutoEnable();
-    ensureUI();
-    const u = getUsernameFromPath();
-    if (u) {
-      scanDocForProfileAndInitialPosts(document, u);
-      updateUI();
-      setTimeout(() => {
-        if (state.username === u) {
-          scanDocForProfileAndInitialPosts(document, u);
-          updateUI();
-        }
-      }, 1500);
-    }
-  });
-
-  let lastUrl = location.href;
-  setInterval(() => {
-    if (location.href !== lastUrl) {
-      lastUrl = location.href;
+    document.addEventListener('DOMContentLoaded', () => {
       resetIfUserChanged();
       syncSavedRouteAutoEnable();
-      updateUI();
-    } else if (!uiBox && document.body) {
       ensureUI();
-    } else if (!state.running && getRemainingCooldownSec() > 0) {
-      updateUI();
-    }
-  }, 1000);
+      const u = getUsernameFromPath();
+      if (u) {
+        scanDocForProfileAndInitialPosts(document, u);
+        updateUI();
+        setTimeout(() => {
+          if (state.username === u) {
+            scanDocForProfileAndInitialPosts(document, u);
+            updateUI();
+          }
+        }, 1500);
+      }
+    });
+
+    let lastUrl = location.href;
+    setInterval(() => {
+      if (location.href !== lastUrl) {
+        lastUrl = location.href;
+        resetIfUserChanged();
+        syncSavedRouteAutoEnable();
+        updateUI();
+      } else if (!uiBox && document.body) {
+        ensureUI();
+      } else if (!state.running && getRemainingCooldownSec() > 0) {
+        updateUI();
+      }
+    }, 1000);
+  }
 })();

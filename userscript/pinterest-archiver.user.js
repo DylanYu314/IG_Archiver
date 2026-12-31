@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pinterest Manifest Archiver
 // @namespace    local.pinterest.archiver
-// @version      1.1.0
+// @version      1.2.0
 // @description  Two-card UI (Current Board / Profile: Unorganized + All Boards + Created) + GET/POST resource sniffing & bookmark replay + originals HD extraction + accurate ad filter + IndexedDB + 429 protection + Local Hub bridge (schema v3)
 // @match        https://www.pinterest.com/*
 // @match        https://*.pinterest.com/*
@@ -25,6 +25,7 @@
 
   const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   const HUB_API_URL = 'http://127.0.0.1:18765/api/manifest';
+  const HUB_KNOWN_IDS_URL = 'http://127.0.0.1:18765/api/known-ids';
   const PAGE_DELAY_MIN = 650;
   const PAGE_DELAY_MAX = 1400;
   const MAX_LIST_RETRIES = 2;
@@ -91,6 +92,9 @@
       fetchingBoardList: (p) => `正在获取图板列表第 ${p} 页...`,
       fetchingBoardOf: (idx, total, name, p) => `图板 ${idx}/${total}「${name}」第 ${p} 页...`,
       bucketDone: (label, n) => `「${label}」抓取完成（共 ${n} 条 Pin）`,
+      bucketIncremental: (label, n) => `「${label}」增量完成：新增 ${n} 条（遇本地/缓存已有内容已自动停止）`,
+      chkIncremental: '增量抓新增',
+      chkIncrementalTitle: '只抓新增 Pin：比对本地下载目录与缓存 ID，遇到连续旧内容自动停止翻页（默认关闭）',
       bucketExact: (label, n) => `「${label}」全部完成：${n} / ${n} 条 Pin（数量完全一致）`,
       bucketGap: (label, got, exp, diff) =>
         `「${label}」已达末页：实抓 ${got} / 图板标称 ${exp}（差 ${diff} 条，通常为 Pinterest 原图已删除/受限或统计延迟）`,
@@ -162,6 +166,9 @@
       fetchingBoardList: (p) => `Loading boards list page ${p}...`,
       fetchingBoardOf: (idx, total, name, p) => `Board ${idx}/${total} "${name}" page ${p}...`,
       bucketDone: (label, n) => `"${label}" done (${n} pins)`,
+      bucketIncremental: (label, n) => `"${label}" incremental: +${n} new (stopped at known pins)`,
+      chkIncremental: 'New only',
+      chkIncrementalTitle: 'Incremental mode: compare against local folder & cache IDs and stop once already-archived pins are reached (default OFF)',
       bucketExact: (label, n) => `"${label}" complete: ${n} / ${n} pins (exact match)`,
       bucketGap: (label, got, exp, diff) =>
         `"${label}" reached last page: fetched ${got} / header ${exp} (gap of ${diff}: typically deleted/restricted pins or cached count on Pinterest)`,
@@ -223,6 +230,7 @@
     createdPins: new Map(),     // GET /resource/UserActivityPinsResource/get/ (/_created/)
     // Legacy alias kept for test backwards-compat
     profilePins: new Map(),
+    restoredKnownIds: new Set(), // ONLY IDs restored from previous-session IndexedDB (never today's passive sniffs)
     // Discovered boards for current user: normalized '/user/board/' -> { id, name, url, owner, slug, pinCount, sectionCount }
     boardMetaByUrl: new Map(),
     boardTemplates: new Map(), // bucketKey -> template
@@ -241,6 +249,7 @@
     optUnorganized: true,
     optAllBoards: true,
     optCreated: false,
+    optIncremental: false,
     userTouchedOpts: false,
     running: false,
     stopFlag: false,
@@ -896,6 +905,7 @@
         if (!sb?.key || !Array.isArray(sb.posts)) continue;
         for (const p of sb.posts) {
           if (p?.id) {
+            state.restoredKnownIds.add(String(p.id));
             upsertBoardPin(
               sb.key,
               p,
@@ -915,13 +925,13 @@
         }
       }
       for (const p of rec.allPins || []) {
-        if (p?.id) { upsertProfilePin(p, false, 'all_pins'); count++; }
+        if (p?.id) { state.restoredKnownIds.add(String(p.id)); upsertProfilePin(p, false, 'all_pins'); count++; }
       }
       for (const p of rec.unorganizedPins || rec.profilePins || []) {
-        if (p?.id) { upsertProfilePin(p, false, 'unorganized'); count++; }
+        if (p?.id) { state.restoredKnownIds.add(String(p.id)); upsertProfilePin(p, false, 'unorganized'); count++; }
       }
       for (const p of rec.createdPins || []) {
-        if (p?.id) { upsertProfilePin(p, false, 'created'); count++; }
+        if (p?.id) { state.restoredKnownIds.add(String(p.id)); upsertProfilePin(p, false, 'created'); count++; }
       }
       if (count > 0 && !state.running) {
         setStatus(getT().restored(count), 'info');
@@ -1545,6 +1555,39 @@
     return { ok: false, tripped: false, reason: getT().stopped };
   }
 
+  function shouldStopIncrementalPage(page, newCount, knownCount) {
+    return knownCount > 0 && newCount === 0 && (page >= 2 || knownCount >= 6);
+  }
+
+  function fetchHubKnownIds(username) {
+    return new Promise((resolve) => {
+      if (!username || typeof GM_xmlhttpRequest !== 'function') {
+        resolve(new Set());
+        return;
+      }
+      const url = `${HUB_KNOWN_IDS_URL}?platform=pinterest&username=${encodeURIComponent(username)}`;
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url,
+        timeout: 1500,
+        onload: (r) => {
+          try {
+            if (r.status >= 200 && r.status < 300) {
+              const data = JSON.parse(r.responseText);
+              if (data?.ok && Array.isArray(data.ids)) {
+                resolve(new Set(data.ids.map((x) => String(x))));
+                return;
+              }
+            }
+          } catch (_) {}
+          resolve(new Set());
+        },
+        onerror: () => resolve(new Set()),
+        ontimeout: () => resolve(new Set()),
+      });
+    });
+  }
+
   async function replayPinsTemplate(tpl, opts) {
     const {
       targetCard,
@@ -1553,9 +1596,11 @@
       isEmpty,
       extraOptions = null,
       statusFormatter = null,
+      knownIds = null,
     } = opts;
 
-    const shouldRestart = !!tpl.restartFromStart || (!tpl.fullSweepDone && isEmpty());
+    const incremental = !!state.optIncremental && knownIds instanceof Set && knownIds.size > 0;
+    const shouldRestart = incremental || !!tpl.restartFromStart || (!tpl.fullSweepDone && isEmpty());
     if (!shouldRestart && (!tpl.hasNextPage || !tpl.lastBookmark)) {
       return { ok: true, skippedDone: true };
     }
@@ -1565,6 +1610,7 @@
     if (cursor) seenBookmarks.add(cursor);
     let isFirst = shouldRestart;
     let page = 0;
+    let totalNew = 0;
 
     while (!state.stopFlag && (isFirst || cursor)) {
       page++;
@@ -1591,13 +1637,24 @@
 
       const rr = json?.resource_response;
       const items = Array.isArray(rr?.data) ? rr.data : [];
+      let newOnPage = 0;
+      let knownOnPage = 0;
       for (const rawPin of items) {
-        onItem(rawPin);
+        const resId = onItem(rawPin);
+        if (incremental && resId) {
+          if (knownIds.has(resId)) knownOnPage++;
+          else { newOnPage++; totalNew++; }
+        }
       }
       updateUI();
 
       isFirst = false;
       tpl.restartFromStart = false;
+
+      if (incremental && shouldStopIncrementalPage(page, newOnPage, knownOnPage)) {
+        return { ok: true, incrementalStopped: true, addedNew: totalNew };
+      }
+
       const nextBm = typeof rr?.bookmark === 'string' && rr.bookmark !== '-end-' ? rr.bookmark : null;
       tpl.lastBookmark = nextBm;
       tpl.hasNextPage = !!nextBm && items.length > 0;
@@ -1672,11 +1729,18 @@
     state.stopFlag = false;
     updateUI();
 
+    let knownIds = null;
+    if (state.optIncremental) {
+      knownIds = await fetchHubKnownIds(route.username || state.username);
+      for (const id of state.restoredKnownIds) knownIds.add(id);
+    }
+
     const extraOpts = tpl.includeSectionPins ? { filter_section_pins: false } : null;
     const res = await replayPinsTemplate(tpl, {
       targetCard: 'board',
       label: tpl.boardName || route.boardName,
       extraOptions: extraOpts,
+      knownIds,
       isEmpty: () => (state.boardBuckets.get(tpl.bucketKey)?.items.size || 0) === 0,
       onItem: (rawPin) => {
         const parsed = parsePinObject(rawPin, {
@@ -1686,7 +1750,9 @@
         });
         if (parsed) {
           upsertBoardPin(tpl.bucketKey, parsed, { boardId: tpl.boardId, boardName: tpl.boardName });
+          return parsed.id;
         }
+        return null;
       },
     });
 
@@ -1698,6 +1764,7 @@
 
     if (state.stopFlag) setStatus(t.stopped, 'warn', 'board');
     else if (!res.ok) setStatus(`Board: ${res.reason}`, res.tripped ? 'warn' : 'error', 'board');
+    else if (res.incrementalStopped) setStatus(t.bucketIncremental(tpl.boardName || route.boardName, res.addedNew || 0), 'success', 'board');
     else {
       const st = formatBoardDoneStatus(tpl.boardName || route.boardName, count, expected);
       setStatus(st.msg, st.tone, 'board');
@@ -1791,6 +1858,12 @@
     state.stopFlag = false;
     updateUI();
 
+    let knownIds = null;
+    if (state.optIncremental) {
+      knownIds = await fetchHubKnownIds(state.username);
+      for (const id of state.restoredKnownIds) knownIds.add(id);
+    }
+
     const onAllPinsPage = route.subTab === '_pins' || route.subTab === 'pins';
     const doneParts = [];
     let lastErr = null;
@@ -1810,14 +1883,16 @@
           const r = await replayPinsTemplate(state.allPinsTemplate, {
             targetCard: 'profile',
             label: t.statAllPins,
+            knownIds,
             isEmpty: () => state.allPins.size === 0,
             onItem: (rawPin) => {
               const parsed = parsePinObject(rawPin, { fallbackOwner: state.username });
-              if (parsed) upsertProfilePin(parsed, true, 'all_pins');
+              if (parsed) { upsertProfilePin(parsed, true, 'all_pins'); return parsed.id; }
+              return null;
             },
           });
           if (!r.ok) lastErr = r;
-          else doneParts.push(`${t.statAllPins} ${state.allPins.size}`);
+          else doneParts.push(r.incrementalStopped ? `${t.statAllPins} +${r.addedNew || 0}` : `${t.statAllPins} ${state.allPins.size}`);
         }
       } else {
         let unorgTpl = state.unorganizedTemplate;
@@ -1826,7 +1901,6 @@
           state.unorganizedTemplate = unorgTpl;
         }
         if (!unorgTpl) {
-          // Only warn if All Boards isn't also checked
           if (!state.optAllBoards) {
             lastErr = { ok: false, reason: t.missingProfileTpl(t.statUnorg), tone: 'warn' };
           }
@@ -1834,14 +1908,16 @@
           const r = await replayPinsTemplate(unorgTpl, {
             targetCard: 'profile',
             label: t.statUnorg,
+            knownIds,
             isEmpty: () => state.unorganizedPins.size === 0,
             onItem: (rawPin) => {
               const parsed = parsePinObject(rawPin, { fallbackOwner: state.username, sources: ['pin'] });
-              if (parsed) upsertProfilePin(parsed, true, 'unorganized');
+              if (parsed) { upsertProfilePin(parsed, true, 'unorganized'); return parsed.id; }
+              return null;
             },
           });
           if (!r.ok) lastErr = r;
-          else doneParts.push(`${t.statUnorg} ${state.unorganizedPins.size}`);
+          else doneParts.push(r.incrementalStopped ? `${t.statUnorg} +${r.addedNew || 0}` : `${t.statUnorg} ${state.unorganizedPins.size}`);
         }
       }
     }
@@ -1868,6 +1944,7 @@
             targetCard: 'profile',
             label: bm.name,
             extraOptions: { filter_section_pins: false },
+            knownIds,
             isEmpty: () => (state.boardBuckets.get(bKey)?.items.size || 0) === 0,
             statusFormatter: (page) => t.fetchingBoardOf(idx + 1, boards.length, bm.name, page),
             onItem: (rawPin) => {
@@ -1886,7 +1963,9 @@
                   pinCount: bm.pinCount,
                   sectionCount: bm.sectionCount,
                 });
+                return parsed.id;
               }
+              return null;
             },
           });
           if (!r.ok) {
@@ -1911,14 +1990,16 @@
         const r = await replayPinsTemplate(state.createdTemplate, {
           targetCard: 'profile',
           label: t.statCreated,
+          knownIds,
           isEmpty: () => state.createdPins.size === 0,
           onItem: (rawPin) => {
             const parsed = parsePinObject(rawPin, { fallbackOwner: state.username });
-            if (parsed) upsertProfilePin(parsed, true, 'created');
+            if (parsed) { upsertProfilePin(parsed, true, 'created'); return parsed.id; }
+            return null;
           },
         });
         if (!r.ok) lastErr = r;
-        else doneParts.push(`${t.statCreated} ${state.createdPins.size}`);
+        else doneParts.push(r.incrementalStopped ? `${t.statCreated} +${r.addedNew || 0}` : `${t.statCreated} ${state.createdPins.size}`);
       }
     }
 
@@ -2084,6 +2165,7 @@
       state.unorganizedPins.clear();
       state.createdPins.clear();
       state.profilePins.clear();
+      state.restoredKnownIds.clear();
       state.boardMetaByUrl.clear();
       state.boardTemplates.clear();
       state.boardsListTemplate = null;
@@ -2138,6 +2220,12 @@
   let lblBoardsEl = null;
   let chkCreatedEl = null;
   let lblCreatedEl = null;
+  let chkIncBoardEl = null;
+  let lblIncBoardEl = null;
+  let wrapIncBoardEl = null;
+  let chkIncProfEl = null;
+  let lblIncProfEl = null;
+  let wrapIncProfEl = null;
   let profRunBtn = null;
   let profHubBtn = null;
 
@@ -2320,8 +2408,14 @@
     boardHubBtn = document.createElement('button');
     boardHubBtn.style.cssText = 'flex:1.15;padding:7px 10px;border:none;border-radius:8px;background:#7c3aed;color:#fff;cursor:pointer;font-weight:600;font-size:12px;';
     boardHubBtn.onclick = () => sendToHub('board');
+    const boardOptRow = document.createElement('div');
+    boardOptRow.style.cssText = 'display:flex;align-items:center;gap:6px;';
+    const cIncB = makeChkItem((v) => { state.optIncremental = v; });
+    chkIncBoardEl = cIncB.cb; lblIncBoardEl = cIncB.span; wrapIncBoardEl = cIncB.lbl;
+    boardOptRow.append(cIncB.lbl);
+
     btnRowBoard.append(boardRunBtn, boardHubBtn);
-    cardBoard.append(boardMetaEl, scopeRow, btnRowBoard);
+    cardBoard.append(boardMetaEl, scopeRow, boardOptRow, btnRowBoard);
 
     // Card 2: Profile (Unorganized / All Pins + All Boards + Created)
     const cardProfile = document.createElement('div');
@@ -2335,10 +2429,12 @@
     const c1 = makeChkItem((v) => { state.optUnorganized = v; });
     const c2 = makeChkItem((v) => { state.optAllBoards = v; });
     const c3 = makeChkItem((v) => { state.optCreated = v; });
+    const c4 = makeChkItem((v) => { state.optIncremental = v; });
     chkUnorgEl = c1.cb; lblUnorgEl = c1.span;
     chkBoardsEl = c2.cb; lblBoardsEl = c2.span;
     chkCreatedEl = c3.cb; lblCreatedEl = c3.span;
-    chkRow.append(c1.lbl, c2.lbl, c3.lbl);
+    chkIncProfEl = c4.cb; lblIncProfEl = c4.span; wrapIncProfEl = c4.lbl;
+    chkRow.append(c1.lbl, c2.lbl, c3.lbl, c4.lbl);
 
     const btnRowProf = document.createElement('div');
     btnRowProf.style.cssText = 'display:flex;gap:7px;';
@@ -2554,9 +2650,15 @@
     chkUnorgEl.checked = state.optUnorganized;
     chkBoardsEl.checked = state.optAllBoards;
     chkCreatedEl.checked = state.optCreated;
+    chkIncBoardEl.checked = state.optIncremental;
+    chkIncProfEl.checked = state.optIncremental;
     lblUnorgEl.textContent = t.chkAllOrUnorg;
     lblBoardsEl.textContent = knownBoardsCount > 0 ? `${t.chkAllBoards} (${knownBoardsCount})` : t.chkAllBoards;
     lblCreatedEl.textContent = t.chkCreated;
+    lblIncBoardEl.textContent = t.chkIncremental;
+    wrapIncBoardEl.title = t.chkIncrementalTitle;
+    lblIncProfEl.textContent = t.chkIncremental;
+    wrapIncProfEl.title = t.chkIncrementalTitle;
 
     const fmtTpl = (tpl) => (!tpl ? '-' : tpl.restartFromStart ? '⟳' : tpl.hasNextPage ? '✓' : t.tplDone);
     const curBoardTpl = route.bucketKey ? state.boardTemplates.get(route.bucketKey) : null;
@@ -2654,6 +2756,7 @@
       computeBackoffMs,
       upsertBoardPin,
       upsertProfilePin,
+      shouldStopIncrementalPage,
     });
   }
 

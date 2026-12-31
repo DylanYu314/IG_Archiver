@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X / Twitter Manifest Archiver
 // @namespace    local.x.archiver
-// @version      1.3.0
+// @version      1.4.0
 // @description  Strict owner filtering + mutually-exclusive categories (Posts / Replies / Reposts / Articles) + X History Bookmarks & Likes + Photo/Video/Livestream filters + automatic full Article hydration + IndexedDB + 429 protection + Local Hub bridge (schema v3)
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -20,6 +20,7 @@
 
   const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   const HUB_API_URL = 'http://127.0.0.1:18765/api/manifest';
+  const HUB_KNOWN_IDS_URL = 'http://127.0.0.1:18765/api/known-ids';
   const PAGE_DELAY_MIN = 800;
   const PAGE_DELAY_MAX = 1700;
   const DETAIL_DELAY_MIN = 1200;
@@ -91,6 +92,9 @@
       hydratingArticle: (i, t) => `正在拉取长文全文 ${i}/${t}...`,
       bucketDone: (b) => `${b}完成`,
       bucketAll: (b) => `${b}已全`,
+      bucketIncremental: (b, n) => `${b}增量+${n}(遇旧已停)`,
+      optIncremental: '增量抓新增',
+      optIncrementalTitle: '只抓新增内容：向本地总控台/缓存比对已有 ID，遇到连续旧内容自动停止翻页（默认关闭）',
       waitingTab: (list) => `未捕获(${list})：请刷新或点开对应标签`,
       articlesHydrated: (ok, tot) => `长文正文:${ok}/${tot}`,
       articlesNeedDetailHint: (n) => `有 ${n} 篇长文未拿到正文：请点进任意 1 篇长文后再点「1. 抓取主页」补全`,
@@ -176,6 +180,9 @@
       hydratingArticle: (i, t) => `Fetching full Article ${i}/${t}...`,
       bucketDone: (b) => `${b} done`,
       bucketAll: (b) => `${b} complete`,
+      bucketIncremental: (b, n) => `${b} +${n} new (stopped at known)`,
+      optIncremental: 'New only',
+      optIncrementalTitle: 'Incremental mode: compare against local folder & cache IDs and stop once already-archived items are reached (default OFF)',
       waitingTab: (list) => `Missing(${list}): refresh or open tab`,
       articlesHydrated: (ok, tot) => `Articles full-text:${ok}/${tot}`,
       articlesNeedDetailHint: (n) => `${n} article(s) missing body: open any 1 article then click "1. Fetch Profile" to hydrate all`,
@@ -246,6 +253,8 @@
     // Single canonical Map for the current profile's OWN posts (strictly owner-verified!)
     // Each item has a mutually-exclusive primary `category`: 'post' | 'reply' | 'repost' | 'article'
     profileItems: new Map(),
+    restoredProfileIds: new Set(),  // ONLY IDs restored from previous-session IndexedDB
+    restoredBookmarkIds: new Set(), // ONLY IDs restored from previous-session IndexedDB
     filteredOthersCount: 0,
     bookmarkBuckets: new Map(),
     folderNames: new Map(),
@@ -285,6 +294,7 @@
       mediaVideos: true,
       mediaLivestreams: true,
       mediaOnly: false,
+      incremental: false,
       hydrateArticles: true,
     },
   };
@@ -1413,7 +1423,10 @@
         state.expectedPostCount = rec.expected_post_count;
       }
       for (const it of rec.items) {
-        if (it?.id) upsertProfileItem(it, false);
+        if (it?.id) {
+          state.restoredProfileIds.add(String(it.id));
+          upsertProfileItem(it, false);
+        }
       }
       if (state.profileItems.size > 0 && !state.running) {
         setStatus(getT().restored(state.profileItems.size), 'info', 'profile');
@@ -1430,7 +1443,10 @@
       for (const sb of rec.buckets) {
         if (!sb?.key || !Array.isArray(sb.posts)) continue;
         for (const it of sb.posts) {
-          if (it?.id) upsertBookmarkBucket(sb.key, it, sb.id || null, sb.name || 'all_bookmarks', false);
+          if (it?.id) {
+            state.restoredBookmarkIds.add(String(it.id));
+            upsertBookmarkBucket(sb.key, it, sb.id || null, sb.name || 'all_bookmarks', false);
+          }
         }
       }
     }
@@ -1954,12 +1970,46 @@
     return null;
   }
 
+  function shouldStopIncrementalPage(page, newCount, knownCount) {
+    return knownCount > 0 && newCount === 0 && (page >= 2 || knownCount >= 6);
+  }
+
+  function fetchHubKnownIds(username) {
+    return new Promise((resolve) => {
+      if (!username || typeof GM_xmlhttpRequest !== 'function') {
+        resolve(new Set());
+        return;
+      }
+      const url = `${HUB_KNOWN_IDS_URL}?platform=x&username=${encodeURIComponent(username)}`;
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url,
+        timeout: 1500,
+        onload: (r) => {
+          try {
+            if (r.status >= 200 && r.status < 300) {
+              const data = JSON.parse(r.responseText);
+              if (data?.ok && Array.isArray(data.ids)) {
+                resolve(new Set(data.ids.map((x) => String(x))));
+                return;
+              }
+            }
+          } catch (_) {}
+          resolve(new Set());
+        },
+        onerror: () => resolve(new Set()),
+        ontimeout: () => resolve(new Set()),
+      });
+    });
+  }
+
   async function replayTimelineTemplate(tpl, opts) {
-    const { isBookmark, targetCard, label, forceRestartIfIncompleteArticles = false } = opts;
+    const { isBookmark, targetCard, label, forceRestartIfIncompleteArticles = false, knownIds = null } = opts;
+    const incremental = !!state.opts.incremental && knownIds instanceof Set && knownIds.size > 0;
     const bucketEmpty = isBookmark
       ? (state.bookmarkBuckets.get(tpl.bucketKey)?.items.size || 0) === 0
       : state.profileItems.size === 0;
-    const shouldRestart = !!tpl.restartFromStart || (!tpl.fullSweepDone && bucketEmpty) || forceRestartIfIncompleteArticles;
+    const shouldRestart = incremental || !!tpl.restartFromStart || (!tpl.fullSweepDone && bucketEmpty) || forceRestartIfIncompleteArticles;
     if (!shouldRestart && (!tpl.hasNextPage || !tpl.lastCursor)) {
       return { ok: true, skippedDone: true };
     }
@@ -1969,6 +2019,7 @@
     if (cursor) seenCursors.add(cursor);
     let isFirst = shouldRestart;
     let page = 0;
+    let totalNew = 0;
 
     while (!state.stopFlag && (isFirst || cursor)) {
       page++;
@@ -1994,6 +2045,8 @@
 
       const { tweets, bottomCursor } = extractTimelineEntries(json);
       let newUnique = 0;
+      let newOnPage = 0;
+      let knownOnPage = 0;
       for (const raw of tweets) {
         const parsed = parseTweetResult(
           raw,
@@ -2003,6 +2056,10 @@
             : { forcedMediaKind: tpl.forcedMediaKind || null, enforceOwner: true }
         );
         if (!parsed) continue;
+        if (incremental) {
+          if (knownIds.has(parsed.id)) knownOnPage++;
+          else { newOnPage++; totalNew++; }
+        }
         if (isBookmark) {
           if (tpl.isLikes) parsed.is_like = true;
           const b = getOrCreateBookmarkBucket(tpl.bucketKey, tpl.folderId, tpl.folderName);
@@ -2017,6 +2074,11 @@
 
       isFirst = false;
       tpl.restartFromStart = false;
+
+      if (incremental && shouldStopIncrementalPage(page, newOnPage, knownOnPage)) {
+        return { ok: true, incrementalStopped: true, addedNew: totalNew };
+      }
+
       tpl.lastCursor = bottomCursor || null;
       tpl.hasNextPage = !!bottomCursor && tweets.length > 0;
 
@@ -2139,6 +2201,12 @@
     state.stopFlag = false;
     updateUI();
 
+    let knownIds = null;
+    if (state.opts.incremental) {
+      knownIds = await fetchHubKnownIds(state.username);
+      for (const id of state.restoredProfileIds) knownIds.add(id);
+    }
+
     const msgs = [];
     let tripped = false;
     for (const item of ready) {
@@ -2151,10 +2219,13 @@
         targetCard: 'profile',
         label: item.label,
         forceRestartIfIncompleteArticles: hasIncompleteArts,
+        knownIds,
       });
       if (!r.ok) {
         msgs.push(`${item.label}:${r.reason}`);
         if (r.tripped) { tripped = true; break; }
+      } else if (r.incrementalStopped) {
+        msgs.push(t.bucketIncremental(item.label, r.addedNew || 0));
       } else if (r.skippedDone) {
         msgs.push(t.bucketAll(item.label));
       } else {
@@ -2215,10 +2286,18 @@
     state.stopFlag = false;
     updateUI();
 
+    let knownIds = null;
+    if (state.opts.incremental) {
+      const bmUser = route.routeType === 'likes' ? 'likes' : 'bookmarks';
+      knownIds = await fetchHubKnownIds(bmUser);
+      for (const id of state.restoredBookmarkIds) knownIds.add(id);
+    }
+
     const res = await replayTimelineTemplate(tpl, {
       isBookmark: true,
       targetCard: 'bookmarks',
       label: tpl.folderName || 'Bookmarks',
+      knownIds,
     });
 
     let extra = '';
@@ -2241,7 +2320,10 @@
       setStatus(t.articlesNeedDetailHint(artRemaining), 'warn', 'bookmarks');
     } else {
       const label = tpl.folderName || 'Bookmarks';
-      setStatus((res.skippedDone ? t.bucketAll(label) : t.bucketDone(label)) + extra, 'success', 'bookmarks');
+      const baseMsg = res.incrementalStopped
+        ? t.bucketIncremental(label, res.addedNew || 0)
+        : (res.skippedDone ? t.bucketAll(label) : t.bucketDone(label));
+      setStatus(baseMsg + extra, 'success', 'bookmarks');
     }
     updateUI();
   }
@@ -2435,6 +2517,7 @@
       state.expectedPostCount = null;
       state.idbLoadedForProfile = null;
       state.profileItems.clear();
+      state.restoredProfileIds.clear();
       state.filteredOthersCount = 0;
       for (const k of ['posts', 'replies', 'reposts', 'media', 'media_photos', 'media_videos', 'media_livestreams', 'articles']) {
         state.gqlTemplates[k] = null;
@@ -2485,6 +2568,12 @@
   let optVideosSpan = null;
   let optLiveSpan = null;
   let optMediaOnlySpan = null;
+  let optIncSpan = null;
+  let optIncLbl = null;
+  let optIncCb = null;
+  let optIncBmSpan = null;
+  let optIncBmLbl = null;
+  let optIncBmCb = null;
 
   let bmMetaEl = null;
   let scopeCurBtn = null;
@@ -2665,11 +2754,15 @@
     const cbVideos = makeCheckbox('Videos', 'mediaVideos');
     const cbLive = makeCheckbox('Live', 'mediaLivestreams');
     const cbMediaOnly = makeCheckbox('Media-only', 'mediaOnly');
+    const cbInc = makeCheckbox('New only', 'incremental');
     optPhotosSpan = cbPhotos.span;
     optVideosSpan = cbVideos.span;
     optLiveSpan = cbLive.span;
     optMediaOnlySpan = cbMediaOnly.span;
-    mediaRow.append(mediaPrefixSpan, cbPhotos.lbl, cbVideos.lbl, cbLive.lbl, cbMediaOnly.lbl);
+    optIncSpan = cbInc.span;
+    optIncLbl = cbInc.lbl;
+    optIncCb = cbInc.cb;
+    mediaRow.append(mediaPrefixSpan, cbPhotos.lbl, cbVideos.lbl, cbLive.lbl, cbMediaOnly.lbl, cbInc.lbl);
 
     const btnRowProfile = document.createElement('div');
     btnRowProfile.style.cssText = 'display:flex;gap:7px;';
@@ -2733,9 +2826,17 @@
     bmHubBtn = document.createElement('button');
     bmHubBtn.style.cssText = 'flex:1.15;padding:7px 10px;border:none;border-radius:8px;background:#7c3aed;color:#fff;cursor:pointer;font-weight:600;font-size:12px;';
     bmHubBtn.onclick = () => sendToHub('bookmarks');
+    const bmOptRow = document.createElement('div');
+    bmOptRow.style.cssText = 'display:flex;align-items:center;gap:8px;';
+    const cbIncBm = makeCheckbox('New only', 'incremental');
+    optIncBmSpan = cbIncBm.span;
+    optIncBmLbl = cbIncBm.lbl;
+    optIncBmCb = cbIncBm.cb;
+    bmOptRow.append(cbIncBm.lbl);
+
     btnRowBm.append(bmRunBtn, bmHubBtn);
 
-    cardBm.append(bmMetaEl, scopeRow, btnRowBm);
+    cardBm.append(bmMetaEl, scopeRow, bmOptRow, btnRowBm);
 
     cardTrack.append(cardProfile, cardBm);
     viewport.appendChild(cardTrack);
@@ -2977,6 +3078,12 @@
     optVideosSpan.textContent = t.optVideos;
     optLiveSpan.textContent = t.optLivestreams;
     optMediaOnlySpan.textContent = t.optMediaOnly;
+    optIncSpan.textContent = t.optIncremental;
+    optIncLbl.title = t.optIncrementalTitle;
+    optIncCb.checked = !!state.opts.incremental;
+    optIncBmSpan.textContent = t.optIncremental;
+    optIncBmLbl.title = t.optIncrementalTitle;
+    optIncBmCb.checked = !!state.opts.incremental;
     hydrateSpan.textContent = t.optHydrateArticles;
     hubBtn.textContent = t.btnSendHub;
     bmHubBtn.textContent = t.btnSendHub;
@@ -3064,6 +3171,7 @@
       computeRateLimitWaitMs,
       upsertProfileItem,
       upsertBookmarkBucket,
+      shouldStopIncrementalPage,
     });
   }
 

@@ -586,6 +586,7 @@
     .badge.reply { background: rgba(99, 102, 241, 0.88); }
     .badge.quote { background: rgba(236, 72, 153, 0.88); }
     .badge.live { background: rgba(220, 38, 38, 0.92); }
+    .badge.local { background: rgba(16, 185, 129, 0.92); }
 
     .meta {
       padding: 8px 10px;
@@ -787,6 +788,8 @@
         <label class="filter-chip"><input type="checkbox" id="fltHideReplies" /><span id="lblHideReplies"></span></label>
         <label class="filter-chip"><input type="checkbox" id="fltOnlyQuotes" /><span id="lblOnlyQuotes"></span></label>
       </div>
+      <label class="filter-chip" id="onlyNewWrap" style="display:none"><input type="checkbox" id="fltOnlyNew" /><span id="lblOnlyNew"></span></label>
+      <button id="unselectLocalBtn" style="display:none" type="button"></button>
       <button id="viewModeBtn" class="view-btn active" type="button"></button>
       <input id="searchInput" type="search" />
       <button id="selectVisibleBtn"></button>
@@ -958,7 +961,7 @@
 
   <script>
     const LANG_KEY = 'ig_picker_lang_v1';
-    const EXPECTED_HUB_VERSION = '3.2';
+    const EXPECTED_HUB_VERSION = '3.3';
     const GROUP_COLORS = ['#8b5cf6', '#06b6d4', '#f59e0b', '#ec4899', '#10b981', '#f97316'];
 
     const PLATFORM_ALIASES = {
@@ -1031,6 +1034,9 @@
         lblHideReposts: '隐藏转推',
         lblHideReplies: '隐藏回复',
         lblOnlyQuotes: '仅含引用',
+        lblOnlyNew: (n) => `仅看新增 (${n})`,
+        unselectLocalBtn: (n) => `跳过已下载 (${n})`,
+        badgeOnDisk: '✓ 已在本地',
         viewExpanded: '展开多图单选：开',
         viewCollapsed: '按帖子折叠显示',
         searchPh: '搜索编号 / 作者 / 正文 / 合集...',
@@ -1197,6 +1203,9 @@
         lblHideReposts: 'Hide Reposts',
         lblHideReplies: 'Hide Replies',
         lblOnlyQuotes: 'Quotes Only',
+        lblOnlyNew: (n) => `New Only (${n})`,
+        unselectLocalBtn: (n) => `Uncheck On-Disk (${n})`,
+        badgeOnDisk: '✓ On Disk',
         viewExpanded: 'Expand Carousels: ON',
         viewCollapsed: 'Grouped by Post',
         searchPh: 'Search ID / author / text / folder...',
@@ -1347,6 +1356,8 @@
       hideReposts: false,
       hideReplies: false,
       onlyQuotes: false,
+      onlyNew: false,
+      localIds: new Set(),
       search: '',
       expandCarousels: true,
       showAdv: false,
@@ -1639,6 +1650,7 @@
       $('#lblHideReposts').textContent = t.lblHideReposts;
       $('#lblHideReplies').textContent = t.lblHideReplies;
       $('#lblOnlyQuotes').textContent = t.lblOnlyQuotes;
+      updateLocalControlsUI();
 
       $('#viewModeBtn').textContent = state.expandCarousels ? t.viewExpanded : t.viewCollapsed;
       $('#viewModeBtn').classList.toggle('active', state.expandCarousels);
@@ -1807,6 +1819,8 @@
           if (state.onlyQuotes && !p.is_quote && !p.quoted_post) return false;
         }
 
+        if (state.onlyNew && state.localIds.has(getPostId(p))) return false;
+
         if (state.collectionFilter !== 'all') {
           const pCols = getPostCollections(p);
           if (!pCols.includes(state.collectionFilter)) return false;
@@ -1899,22 +1913,83 @@
       state.hideReposts = false;
       state.hideReplies = false;
       state.onlyQuotes = false;
+      state.onlyNew = false;
+      state.localIds = new Set();
       $('#fltHideReposts').checked = false;
       $('#fltHideReplies').checked = false;
       $('#fltOnlyQuotes').checked = false;
+      $('#fltOnlyNew').checked = false;
 
       renderPlatformBadge();
       renderPlatformControls();
       refreshCollectionFilter();
+      updateLocalControlsUI();
       dropzone.style.display = 'none';
       controls.style.display = 'flex';
       if (state.hubMode) downloadPanel.classList.add('visible');
       updateSteps();
       renderGrid();
+      refreshLocalStatus();
+    }
+
+    function updateLocalControlsUI() {
+      const t = getT();
+      const posts = state.manifest?.posts || [];
+      const existingCount = posts.reduce((n, p) => n + (state.localIds.has(getPostId(p)) ? 1 : 0), 0);
+      const newCount = Math.max(0, posts.length - existingCount);
+      const wrap = $('#onlyNewWrap');
+      const btn = $('#unselectLocalBtn');
+      if (existingCount > 0) {
+        wrap.style.display = 'inline-flex';
+        $('#lblOnlyNew').textContent = t.lblOnlyNew(newCount);
+        btn.style.display = 'inline-block';
+        btn.textContent = t.unselectLocalBtn(existingCount);
+      } else {
+        wrap.style.display = 'none';
+        btn.style.display = 'none';
+        state.onlyNew = false;
+        $('#fltOnlyNew').checked = false;
+      }
+    }
+
+    async function refreshLocalStatus() {
+      if (!state.hubMode || !state.manifest || !state.manifest.username) return;
+      const targetManifest = state.manifest;
+      try {
+        const posts = targetManifest.posts || [];
+        const postIds = posts.map((p) => getPostId(p)).filter(Boolean);
+        const items = posts.map((p) => ({
+          id: getPostId(p),
+          taken_at: typeof p.taken_at === 'number' ? p.taken_at : null,
+          pk: p.pk ?? null,
+        })).filter((it) => it.id);
+        const resp = await fetch('/api/local-status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            platform: state.platform,
+            username: targetManifest.username,
+            post_ids: postIds,
+            items,
+          }),
+        });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (!data.ok || state.manifest !== targetManifest) return;
+        state.localIds = new Set(Array.isArray(data.existing_ids) ? data.existing_ids : []);
+        updateLocalControlsUI();
+        renderGrid();
+      } catch (_) {}
     }
 
     function appendPlatformPostBadges(badges, p) {
       const t = getT();
+      if (state.localIds.has(getPostId(p))) {
+        const b = document.createElement('span');
+        b.className = 'badge local';
+        b.textContent = t.badgeOnDisk;
+        badges.appendChild(b);
+      }
       if (isArticlePost(p)) {
         const b = document.createElement('span');
         b.className = 'badge article';
@@ -2774,6 +2849,7 @@
         renderJobsBar();
         syncJobsFromServer(false);
         updateStats();
+        refreshLocalStatus();
       } catch (_) {
         if (state.activeJobId === targetId) {
           state.pollTimer = setTimeout(pollActiveJob, 800);
@@ -2906,6 +2982,14 @@
     $('#fltHideReposts').onchange = (e) => { state.hideReposts = e.target.checked; renderGrid(); };
     $('#fltHideReplies').onchange = (e) => { state.hideReplies = e.target.checked; renderGrid(); };
     $('#fltOnlyQuotes').onchange = (e) => { state.onlyQuotes = e.target.checked; renderGrid(); };
+    $('#fltOnlyNew').onchange = (e) => { state.onlyNew = e.target.checked; renderGrid(); };
+    $('#unselectLocalBtn').onclick = () => {
+      if (!state.manifest) return;
+      for (const p of state.manifest.posts || []) {
+        if (state.localIds.has(getPostId(p))) setWholePostSelected(p, false);
+      }
+      renderGrid();
+    };
 
     $('#selectVisibleBtn').onclick = () => { getVisiblePosts().forEach((p) => setWholePostSelected(p, true)); renderGrid(); };
     $('#clearVisibleBtn').onclick = () => { getVisiblePosts().forEach((p) => setWholePostSelected(p, false)); renderGrid(); };

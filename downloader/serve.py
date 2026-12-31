@@ -23,11 +23,27 @@ import threading
 import time
 import uuid
 import webbrowser
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-HUB_VERSION = "3.2"
+HUB_VERSION = "3.3"
+MEDIA_EXTS = {
+    ".jpg", ".jpeg", ".png", ".webp", ".gif",
+    ".mp4", ".mov", ".webm", ".mkv",
+}
+IG_EPOCH_MS = 1314220021721
+IG_UTC_PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_UTC(?:$|_)")
+IG_SAVED_CODE_RE = re.compile(
+    r"^(?:\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_UTC|no_date)_(?:@[A-Za-z0-9._-]+_)?(story_\d+|[A-Za-z0-9_-]{5,30})(?:_\d+)?$"
+)
+X_STEM_RE = re.compile(
+    r"^(?:(?:\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_UTC_|no_date_)(?:quote_)?(?:@[A-Za-z0-9._-]+_)?|\d{2}_(?:cover|asset)_)(\d{5,22})(?:_\d+)?$"
+)
+X_ARTICLE_DIR_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|no_date)_(\d{5,22})(?:_|$)")
+X_STATUS_URL_RE = re.compile(r"/status/(\d{5,22})\b")
+PIN_STEM_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}_|pin_)(\d{5,22})(?:_\d{2})?$")
 DOWNLOADER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = DOWNLOADER_DIR.parent
 PICKER_HTML = REPO_ROOT / "picker" / "index.html"
@@ -78,6 +94,113 @@ def normalize_platform(val: object) -> str:
 def sanitize_username(name: str, fallback: str = "instagram_user") -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", (name or "").strip())
     return cleaned.strip(".") or fallback
+
+
+def _ig_estimate_ts_from_pk(pk_val) -> int | None:
+    if pk_val is None:
+        return None
+    s = str(pk_val).split("_")[0].strip()
+    if not s.isdigit() or not (15 <= len(s) <= 22):
+        return None
+    try:
+        sec = ((int(s) >> 23) + IG_EPOCH_MS) // 1000
+        return sec if sec > 1000000000 else None
+    except Exception:
+        return None
+
+
+def scan_local_archive(platform: str, username: str) -> dict[str, set]:
+    """Read-only disk-truth scan returning local post/pin IDs (and IG UTC timestamps).
+
+    Never mutates disk and requires zero external JSON state: deleting a file
+    immediately removes its ID/timestamp so recovery/re-download invariants stay intact.
+    """
+    plat = normalize_platform(platform)
+    cfg = PLATFORM_CONFIG[plat]
+    safe_user = sanitize_username(username, fallback=cfg["default_user"])
+    platform_root = (DOWNLOADER_DIR / cfg["folder"]).resolve()
+    user_root = (platform_root / safe_user).resolve()
+    found_ids: set[str] = set()
+    found_ts: set[int] = set()
+    if not user_root.is_relative_to(platform_root) or not user_root.is_dir():
+        return {"ids": found_ids, "timestamps": found_ts}
+
+    try:
+        for dirpath, dirnames, filenames in os.walk(user_root):
+            cur_dir = Path(dirpath)
+            if plat == "x" and cur_dir.name == "articles":
+                for dname in dirnames:
+                    m = X_ARTICLE_DIR_RE.match(dname)
+                    if m:
+                        art_dir = cur_dir / dname
+                        if (art_dir / "index.html").is_file() or (art_dir / "article.md").is_file():
+                            found_ids.add(m.group(1))
+
+            for fname in filenames:
+                fpath = cur_dir / fname
+                if plat == "instagram" and fname == ".ytdlp_index.json":
+                    try:
+                        idx = json.loads(fpath.read_text(encoding="utf-8"))
+                        if isinstance(idx, dict):
+                            for code, rels in idx.items():
+                                if isinstance(rels, list) and any(
+                                    (cur_dir / str(r)).is_file() and (cur_dir / str(r)).stat().st_size > 0
+                                    for r in rels
+                                ):
+                                    found_ids.add(str(code))
+                    except Exception:
+                        pass
+                    continue
+
+                if plat == "x" and fname == "timeline.md":
+                    try:
+                        if fpath.stat().st_size > 0:
+                            txt = fpath.read_text(encoding="utf-8", errors="ignore")
+                            for m in X_STATUS_URL_RE.finditer(txt):
+                                found_ids.add(m.group(1))
+                    except Exception:
+                        pass
+                    continue
+
+                ext = fpath.suffix.lower()
+                if ext not in MEDIA_EXTS:
+                    continue
+                try:
+                    if fpath.stat().st_size <= 0:
+                        continue
+                except OSError:
+                    continue
+
+                stem = fpath.stem
+                if plat == "instagram":
+                    m_ts = IG_UTC_PREFIX_RE.match(stem)
+                    if m_ts:
+                        try:
+                            dt = datetime.strptime(m_ts.group(1), "%Y-%m-%d_%H-%M-%S").replace(tzinfo=timezone.utc)
+                            found_ts.add(int(dt.timestamp()))
+                        except ValueError:
+                            pass
+                    m_code = IG_SAVED_CODE_RE.match(stem)
+                    if m_code:
+                        cand = m_code.group(1)
+                        # Pure numeric suffix like "_1" or "_2" is a carousel index, not a shortcode
+                        if not cand.isdigit():
+                            found_ids.add(cand)
+                elif plat == "x":
+                    m = X_STEM_RE.match(stem)
+                    if m:
+                        found_ids.add(m.group(1))
+                elif plat == "pinterest":
+                    m = PIN_STEM_RE.match(stem)
+                    if m:
+                        found_ids.add(m.group(1))
+    except Exception:
+        pass
+    return {"ids": found_ids, "timestamps": found_ts}
+
+
+def scan_local_archive_ids(platform: str, username: str) -> set[str]:
+    return scan_local_archive(platform, username)["ids"]
 
 
 def get_supported_platforms() -> dict[str, bool]:
@@ -589,6 +712,35 @@ def build_handler(port: int):
                 )
                 return
 
+            if path == "/api/known-ids":
+                origin = self._origin()
+                if origin and not is_allowed_capture_origin(origin):
+                    self._send_json(403, {"ok": False, "error": "Forbidden origin"})
+                    return
+                plat = normalize_platform((qs.get("platform") or ["instagram"])[0])
+                raw_user = str((qs.get("username") or [""])[0]).strip()
+                if not raw_user or ".." in raw_user or "/" in raw_user or "\\" in raw_user:
+                    self._send_json(
+                        400, {"ok": False, "error": "Missing or invalid username"}, allow_capture=True
+                    )
+                    return
+                scan = scan_local_archive(plat, raw_user)
+                ids = sorted(scan["ids"])
+                timestamps = sorted(scan["timestamps"])
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "platform": plat,
+                        "username": sanitize_username(raw_user, fallback=PLATFORM_CONFIG[plat]["default_user"]),
+                        "count": len(ids) + (len(timestamps) if plat == "instagram" else 0),
+                        "ids": ids,
+                        "timestamps": timestamps,
+                    },
+                    allow_capture=True,
+                )
+                return
+
             if path == "/api/manifests":
                 with STATE_LOCK:
                     items = sorted(
@@ -800,6 +952,51 @@ def build_handler(port: int):
                     except Exception:
                         pass
                 self._send_json(200, {"ok": True})
+                return
+
+            if path == "/api/local-status":
+                body = self._read_json_body() or {}
+                raw_user = str(body.get("username") or "").strip()
+                if not raw_user or ".." in raw_user or "/" in raw_user or "\\" in raw_user:
+                    self._send_json(400, {"ok": False, "error": "Invalid username"})
+                    return
+                plat = normalize_platform(body.get("platform"))
+                scan = scan_local_archive(plat, raw_user)
+                local_ids = scan["ids"]
+                local_ts = scan["timestamps"]
+                req_items = body.get("items")
+                req_ids = body.get("post_ids")
+                if isinstance(req_items, list):
+                    existing = []
+                    for it in req_items:
+                        if not isinstance(it, dict):
+                            continue
+                        pid = str(it.get("id") or "").strip()
+                        if not pid:
+                            continue
+                        if pid in local_ids:
+                            existing.append(pid)
+                            continue
+                        if plat == "instagram" and local_ts:
+                            ts = it.get("taken_at")
+                            if not (isinstance(ts, (int, float)) and ts > 0):
+                                ts = _ig_estimate_ts_from_pk(it.get("pk"))
+                            if isinstance(ts, (int, float)) and int(ts) in local_ts:
+                                existing.append(pid)
+                elif isinstance(req_ids, list):
+                    existing = [str(x) for x in req_ids if str(x) in local_ids]
+                else:
+                    existing = sorted(local_ids)
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "platform": plat,
+                        "username": sanitize_username(raw_user, fallback=PLATFORM_CONFIG[plat]["default_user"]),
+                        "total_local_ids": len(local_ids) if plat != "instagram" else max(len(local_ids), len(local_ts)),
+                        "existing_ids": existing,
+                    },
+                )
                 return
 
             if path == "/api/open-folder":
