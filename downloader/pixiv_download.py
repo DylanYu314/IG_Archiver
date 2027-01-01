@@ -590,17 +590,52 @@ def write_novel_archive(
 def write_deleted_works_report(out_root: Path, masked_posts: list[dict]) -> Path:
     out_root.mkdir(parents=True, exist_ok=True)
     report_path = out_root / "deleted_works.md"
+    idx_path = out_root / ".mmh_archive_index.json"
+
+    old_idx: dict = {}
+    if idx_path.is_file():
+        try:
+            old_idx = json.loads(idx_path.read_text(encoding="utf-8"))
+        except Exception:
+            old_idx = {}
+
+    merged_masked: dict[str, dict] = {}
+    for mp in old_idx.get("masked_posts") or []:
+        if isinstance(mp, dict):
+            wid = get_work_id(mp)
+            if wid:
+                merged_masked[wid] = mp
+    for ent in old_idx.get("entries") or []:
+        ep = ent.get("post") if isinstance(ent, dict) else None
+        if isinstance(ep, dict) and ep.get("is_masked"):
+            wid = get_work_id(ep)
+            if wid:
+                merged_masked.setdefault(wid, ep)
+    for mp in masked_posts:
+        wid = get_work_id(mp)
+        if wid:
+            merged_masked[wid] = mp
+
+    all_masked = list(merged_masked.values())
+    try:
+        old_idx["schema_version"] = 1
+        old_idx["platform"] = "pixiv"
+        old_idx["masked_posts"] = all_masked
+        idx_path.write_text(json.dumps(old_idx, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
     lines = [
         "# Pixiv Deleted / Private Works Trace Report",
         "",
-        f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} · Total: {len(masked_posts)}",
+        f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} · Total: {len(all_masked)}",
         "",
         "> These works were deleted or set to private on Pixiv (`isMasked: true`). Direct download from Pixiv is no longer possible, but public works are often mirrored on archive/booru sites using the original Pixiv ID below:",
         "",
         "| # | Pixiv ID | Visibility | Bookmark ID | Bookmark Tags | Trace Links |",
         "| :---: | :--- | :---: | :--- | :--- | :--- |",
     ]
-    for i, p in enumerate(masked_posts, 1):
+    for i, p in enumerate(all_masked, 1):
         wid = get_work_id(p)
         num_id = re.sub(r"^novel_", "", wid)
         vis = "Private" if p.get("bookmark_private") else "Public"
@@ -620,13 +655,61 @@ def write_deleted_works_report(out_root: Path, masked_posts: list[dict]) -> Path
 def write_works_metadata_md(out_root: Path, username: str, work_records: list[dict]) -> Path:
     out_root.mkdir(parents=True, exist_ok=True)
     md_path = out_root / "works.md"
+    idx_path = out_root / ".mmh_archive_index.json"
+
+    old_idx: dict = {}
+    if idx_path.is_file():
+        try:
+            old_idx = json.loads(idx_path.read_text(encoding="utf-8"))
+        except Exception:
+            old_idx = {}
+
+    merged_works: dict[str, dict] = {}
+    for w in old_idx.get("works") or []:
+        if isinstance(w, dict) and w.get("id") and isinstance(w.get("post"), dict):
+            merged_works[str(w["id"])] = w
+    for ent in old_idx.get("entries") or []:
+        if isinstance(ent, dict) and ent.get("id") and isinstance(ent.get("post"), dict) and not ent["post"].get("is_masked"):
+            wid = str(ent["id"])
+            if wid not in merged_works:
+                frels = [
+                    str(f["relPath"])
+                    for f in (ent.get("files") or [])
+                    if isinstance(f, dict) and f.get("relPath") and (out_root / str(f["relPath"])).is_file()
+                ]
+                merged_works[wid] = {"id": wid, "post": ent["post"], "file_rels": frels}
+
+    for rec in work_records:
+        p = rec["post"]
+        wid = get_work_id(p)
+        if not wid:
+            continue
+        rels = [
+            fpath.relative_to(out_root).as_posix()
+            for fpath in (rec.get("files") or [])
+            if isinstance(fpath, Path) and fpath.is_file()
+        ]
+        prev_rels = merged_works.get(wid, {}).get("file_rels") or []
+        merged_rels = list(dict.fromkeys([r for r in prev_rels if (out_root / r).is_file()] + rels))
+        merged_works[wid] = {"id": wid, "post": p, "file_rels": merged_rels}
+
+    all_works = list(merged_works.values())
+    try:
+        old_idx["schema_version"] = 1
+        old_idx["platform"] = "pixiv"
+        old_idx["username"] = username
+        old_idx["works"] = all_works
+        idx_path.write_text(json.dumps(old_idx, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
     lines = [
         f"# Pixiv Archive — {username}",
         "",
-        f"Exported: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} · Works: {len(work_records)}",
+        f"Exported: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} · Works: {len(all_works)}",
         "",
     ]
-    for rec in work_records:
+    for rec in all_works:
         p = rec["post"]
         wid = get_work_id(p)
         title = str(p.get("title") or wid).strip()
@@ -647,9 +730,9 @@ def write_works_metadata_md(out_root: Path, username: str, work_records: list[di
             lines.append(f"- **Bookmark Tags**: {', '.join(btags)}")
 
         local_links: list[str] = []
-        for fpath in rec.get("files") or []:
+        for rel in rec.get("file_rels") or []:
+            fpath = out_root / rel
             if fpath.is_file():
-                rel = fpath.relative_to(out_root).as_posix()
                 local_links.append(f"[{fpath.name}](./{urllib.parse.quote(rel, safe='/')})")
         if local_links:
             lines.append(f"- **Files**: {', '.join(local_links)}")

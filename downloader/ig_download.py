@@ -692,8 +692,62 @@ def run_ytdlp_reels(reel_items, args, msg):
 def export_captions_markdown(
     manifest_path: Path, out_root: Path, split_folders: bool
 ) -> tuple[Path, int, int]:
+    out_root.mkdir(parents=True, exist_ok=True)
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     username = data.get("username") or "instagram_user"
+
+    # Incrementally merge with previous runs in the same folder so multi-batch downloads
+    # never overwrite earlier captions in captions.md.
+    idx_path = out_root / ".mmh_archive_index.json"
+    merged_by_code: dict[str, dict] = {}
+    if idx_path.is_file():
+        try:
+            old_idx = json.loads(idx_path.read_text(encoding="utf-8"))
+            for old_p in old_idx.get("posts") or []:
+                if isinstance(old_p, dict) and old_p.get("shortcode"):
+                    merged_by_code[str(old_p["shortcode"])] = old_p
+            for ent in old_idx.get("entries") or []:
+                old_p = ent.get("post") if isinstance(ent, dict) else None
+                if isinstance(old_p, dict) and old_p.get("shortcode"):
+                    merged_by_code.setdefault(str(old_p["shortcode"]), old_p)
+        except Exception:
+            pass
+
+    for post in data.get("posts", []):
+        if post.get("selected") is False:
+            continue
+        media_list = post.get("media") or []
+        if media_list and all(m.get("selected") is False for m in media_list):
+            continue
+        code = str(post.get("shortcode") or "")
+        if code:
+            merged_by_code[code] = post
+
+    merged_posts = sorted(
+        merged_by_code.values(),
+        key=lambda p: (
+            int(p.get("taken_at") or 0) if isinstance(p.get("taken_at"), (int, float)) else 0,
+            str(p.get("shortcode") or ""),
+        ),
+        reverse=True,
+    )
+    try:
+        idx_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "platform": "instagram",
+                    "username": username,
+                    "posts": merged_posts,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
     lines = [
         f"# @{username} — Instagram Archive",
         "",
@@ -705,13 +759,8 @@ def export_captions_markdown(
     total_posts = 0
     with_caption = 0
 
-    for post in data.get("posts", []):
-        if post.get("selected") is False:
-            continue
+    for post in merged_posts:
         media_list = post.get("media") or []
-        if media_list and all(m.get("selected") is False for m in media_list):
-            continue
-
         total_posts += 1
         code = post.get("shortcode") or ""
         sources = post.get("sources") or ["post"]

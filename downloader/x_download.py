@@ -1057,6 +1057,74 @@ def export_timeline_bundle(
     out_root.mkdir(parents=True, exist_ok=True)
     exported_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
+    # Incrementally merge with previous runs in the same folder so multi-batch downloads
+    # into one directory never wipe earlier posts from timeline.md / timeline.html.
+    idx_path = out_root / ".mmh_archive_index.json"
+    merged_posts_by_id: dict[str, dict] = {}
+    merged_article_dirs: dict[str, Path] = dict(article_dirs)
+    if idx_path.is_file():
+        try:
+            old_idx = json.loads(idx_path.read_text(encoding="utf-8"))
+            for old_p in old_idx.get("posts") or []:
+                if isinstance(old_p, dict):
+                    opid = get_post_id(old_p)
+                    if opid:
+                        merged_posts_by_id[opid] = old_p
+            for ent in old_idx.get("entries") or []:
+                old_p = ent.get("post") if isinstance(ent, dict) else None
+                if isinstance(old_p, dict):
+                    opid = get_post_id(old_p)
+                    if opid:
+                        merged_posts_by_id.setdefault(opid, old_p)
+            for apid, rel_dir in (old_idx.get("article_dirs") or {}).items():
+                if apid not in merged_article_dirs and isinstance(rel_dir, str):
+                    cand = (out_root / rel_dir).resolve()
+                    if cand.is_dir():
+                        merged_article_dirs[apid] = cand
+        except Exception:
+            pass
+
+    for p in posts:
+        pid = get_post_id(p)
+        if pid:
+            merged_posts_by_id[pid] = p
+
+    all_posts = sorted(
+        merged_posts_by_id.values(),
+        key=lambda x: (
+            int(x.get("taken_at") or 0) if isinstance(x.get("taken_at"), (int, float)) else 0,
+            get_post_id(x),
+        ),
+        reverse=True,
+    )
+    try:
+        rel_art_map: dict[str, str] = {}
+        for apid, adir in merged_article_dirs.items():
+            try:
+                rel_art_map[apid] = adir.resolve().relative_to(out_root.resolve()).as_posix()
+            except ValueError:
+                pass
+        idx_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "platform": "x",
+                    "username": username,
+                    "updated_at": exported_at,
+                    "posts": all_posts,
+                    "article_dirs": rel_art_map,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
+    posts = all_posts
+    article_dirs = merged_article_dirs
+
     md_lines = [
         f"# @{username} — X / Twitter Archive",
         "",

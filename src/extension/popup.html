@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Media Manifest Hub</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="head">
+      <div class="brand">
+        <img src="icons/icon-32.png" alt="Media Manifest Hub" width="24" height="24" />
+        <div>
+          <div class="brand-name">Media Manifest Hub</div>
+          <div class="brand-sub" id="brandSub">Local-First Capture Bridge</div>
+        </div>
+      </div>
+      <button id="langBtn" class="lang-btn" type="button">中文</button>
+    </header>
+
+    <section class="card" id="hubCard">
+      <div class="status-row">
+        <span class="dot" id="hubDot"></span>
+        <span class="status-text" id="hubStatusText">Checking Local Hub...</span>
+      </div>
+      <div class="env-row" id="envPills"></div>
+      <div class="hint" id="hubHint"></div>
+      <button id="openHubBtn" class="btn primary" type="button">Open Control Hub</button>
+    </section>
+
+    <section class="card" id="tabCard">
+      <div class="card-label" id="tabSectionLabel">Current Tab</div>
+      <div class="tab-row">
+        <span id="tabSiteName" class="site-pill">—</span>
+        <button id="togglePanelBtn" class="btn secondary" type="button" style="display:none">Hide Panel</button>
+      </div>
+    </section>
+
+    <section class="card" id="optCard">
+      <div class="card-label" id="optSectionLabel">Regional Domains (Optional)</div>
+      <div class="hint" id="regionalHint"></div>
+      <button id="grantRegionalBtn" class="btn secondary" type="button"></button>
+    </section>
+
+    <footer class="foot" id="privacyFoot">
+      100% local · Zero telemetry · Zero cookies uploaded
+    </footer>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

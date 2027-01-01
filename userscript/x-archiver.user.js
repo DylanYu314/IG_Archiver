@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X / Twitter Manifest Archiver
 // @namespace    local.x.archiver
-// @version      1.4.0
+// @version      1.4.1
 // @description  Strict owner filtering + mutually-exclusive categories (Posts / Replies / Reposts / Articles) + X History Bookmarks & Likes + Photo/Video/Livestream filters + automatic full Article hydration + IndexedDB + 429 protection + Local Hub bridge (schema v3)
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -19,6 +19,231 @@
   'use strict';
 
   const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  const __MMH_RUNTIME__ = 'userscript';
+  const __MMH_PLATFORM__ = 'x';
+  if (
+    typeof document !== 'undefined' &&
+    typeof globalThis.__X_ARCHIVER_EXPOSE__ !== 'function' &&
+    pageWin.__MMH_LOADED_X__
+  ) {
+    return;
+  }
+  if (typeof document !== 'undefined' && typeof globalThis.__X_ARCHIVER_EXPOSE__ !== 'function') {
+    pageWin.__MMH_LOADED_X__ = __MMH_RUNTIME__;
+  }
+  // ---- Unified Transport Bridge (Userscript GM_* / MV3 Extension / Fallback) ----
+  const mmhTransport = (() => {
+    const BRIDGE_PROTO = 'mmh-mv3-bridge-v1';
+    const isExtRuntime = typeof __MMH_RUNTIME__ !== 'undefined' && __MMH_RUNTIME__ === 'extension';
+    const pendingRpc = new Map();
+    const visibilityHandlers = new Set();
+    let panelHidden = false;
+    let rpcSeq = 0;
+    let bridgeListenerAttached = false;
+
+    function targetOrigin() {
+      try {
+        if (typeof location !== 'undefined' && location.origin && location.origin !== 'null') {
+          return location.origin;
+        }
+      } catch (_) {}
+      return '*';
+    }
+
+    function nextReqId() {
+      rpcSeq += 1;
+      return `mmh_${Date.now().toString(36)}_${rpcSeq}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+
+    function ensureBridgeListener() {
+      if (bridgeListenerAttached || !isExtRuntime) return;
+      if (typeof pageWin === 'undefined' || typeof pageWin.addEventListener !== 'function') return;
+      bridgeListenerAttached = true;
+      pageWin.addEventListener('message', (event) => {
+        if (!event || event.source !== pageWin) return;
+        const msg = event.data;
+        if (!msg || typeof msg !== 'object' || msg.__proto_id !== BRIDGE_PROTO) return;
+        if (msg.dir === 'iso->main' && msg.reqId && pendingRpc.has(msg.reqId)) {
+          const entry = pendingRpc.get(msg.reqId);
+          pendingRpc.delete(msg.reqId);
+          if (entry.timer && typeof clearTimeout === 'function') clearTimeout(entry.timer);
+          entry.resolve(msg.response || { ok: false, status: 0, text: '' });
+          return;
+        }
+        if (msg.dir === 'iso->main' && msg.event === 'panel:visibility') {
+          panelHidden = !!msg.hidden;
+          for (const fn of visibilityHandlers) {
+            try { fn(panelHidden); } catch (_) {}
+          }
+        }
+      });
+    }
+
+    function sendBridgeRpc(action, payload, timeoutMs = 4500) {
+      ensureBridgeListener();
+      return new Promise((resolve) => {
+        if (typeof pageWin === 'undefined' || typeof pageWin.postMessage !== 'function') {
+          resolve({ ok: false, status: 0, text: '' });
+          return;
+        }
+        const reqId = nextReqId();
+        const timer = typeof setTimeout === 'function'
+          ? setTimeout(() => {
+              if (pendingRpc.has(reqId)) {
+                pendingRpc.delete(reqId);
+                resolve({ ok: false, status: 0, text: '', timeout: true });
+              }
+            }, timeoutMs)
+          : null;
+        pendingRpc.set(reqId, { resolve, timer });
+        try {
+          pageWin.postMessage(
+            { __proto_id: BRIDGE_PROTO, dir: 'main->iso', reqId, action, payload },
+            targetOrigin()
+          );
+        } catch (_) {
+          pendingRpc.delete(reqId);
+          if (timer && typeof clearTimeout === 'function') clearTimeout(timer);
+          resolve({ ok: false, status: 0, text: '' });
+        }
+      });
+    }
+
+    if (isExtRuntime) {
+      ensureBridgeListener();
+      sendBridgeRpc(
+        'panel:get-visibility',
+        { platform: typeof __MMH_PLATFORM__ !== 'undefined' ? __MMH_PLATFORM__ : '' },
+        1500
+      )
+        .then((res) => {
+          if (res && res.ok && typeof res.hidden === 'boolean') {
+            panelHidden = res.hidden;
+            for (const fn of visibilityHandlers) {
+              try { fn(panelHidden); } catch (_) {}
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
+    function gmRequest(opts) {
+      return new Promise((resolve) => {
+        if (typeof GM_xmlhttpRequest !== 'function') {
+          resolve(null);
+          return;
+        }
+        GM_xmlhttpRequest({
+          method: opts.method || 'GET',
+          url: opts.url,
+          headers: opts.headers,
+          data: opts.data,
+          timeout: opts.timeout || 4000,
+          onload: (r) =>
+            resolve({
+              ok: r.status >= 200 && r.status < 300,
+              status: r.status,
+              text: r.responseText || '',
+            }),
+          onerror: () => resolve({ ok: false, status: 0, text: '' }),
+          ontimeout: () => resolve({ ok: false, status: 0, text: '', timeout: true }),
+        });
+      });
+    }
+
+    return {
+      runtime: isExtRuntime ? 'extension' : 'userscript',
+
+      isPanelHidden() {
+        return panelHidden;
+      },
+
+      onPanelVisibility(fn) {
+        if (typeof fn === 'function') {
+          visibilityHandlers.add(fn);
+          if (panelHidden) {
+            try { fn(true); } catch (_) {}
+          }
+        }
+      },
+
+      async fetchKnownIds(platform, username, hubKnownIdsUrl) {
+        if (!username) return null;
+        if (isExtRuntime) {
+          const res = await sendBridgeRpc('hub:known-ids', { platform, username }, 2000);
+          if (res && res.ok && res.text) {
+            try { return JSON.parse(res.text); } catch (_) {}
+          }
+          return null;
+        }
+        if (typeof GM_xmlhttpRequest === 'function') {
+          const url = `${hubKnownIdsUrl}?platform=${encodeURIComponent(platform)}&username=${encodeURIComponent(username)}`;
+          const res = await gmRequest({ method: 'GET', url, timeout: 1500 });
+          if (res && res.ok && res.text) {
+            try { return JSON.parse(res.text); } catch (_) {}
+          }
+        }
+        return null;
+      },
+
+      async postManifest(payload, hubApiUrl, fallbackFetch) {
+        if (isExtRuntime) {
+          const res = await sendBridgeRpc('hub:post-manifest', { payload }, 5000);
+          return res || { ok: false, status: 0, text: '' };
+        }
+        if (typeof GM_xmlhttpRequest === 'function') {
+          const res = await gmRequest({
+            method: 'POST',
+            url: hubApiUrl,
+            headers: { 'Content-Type': 'application/json' },
+            data: JSON.stringify(payload),
+            timeout: 4000,
+          });
+          return res || { ok: false, status: 0, text: '' };
+        }
+        if (typeof fallbackFetch === 'function') {
+          try {
+            const r = await fallbackFetch.call(pageWin, hubApiUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            const text = r.ok ? await r.text() : '';
+            return { ok: !!r.ok, status: r.status || 0, text };
+          } catch (_) {}
+        }
+        return { ok: false, status: 0, text: '' };
+      },
+
+      async fetchCrossOriginText(url, fallbackFetch) {
+        if (isExtRuntime) {
+          const res = await sendBridgeRpc('x:fetch-bundle', { url }, 8500);
+          return res && res.ok ? res.text || '' : '';
+        }
+        if (typeof GM_xmlhttpRequest === 'function') {
+          const res = await gmRequest({ method: 'GET', url, timeout: 8000 });
+          return res && res.ok ? res.text || '' : '';
+        }
+        if (typeof fallbackFetch === 'function') {
+          try {
+            const r = await fallbackFetch.call(pageWin, url);
+            return r && r.ok ? await r.text() : '';
+          } catch (_) {}
+        }
+        return '';
+      },
+
+      openHub(hubUrl, windowName) {
+        if (isExtRuntime) {
+          sendBridgeRpc('hub:open', { url: hubUrl }, 2500).catch(() => {});
+          return;
+        }
+        if (typeof window !== 'undefined' && typeof window.open === 'function') {
+          window.open(hubUrl, windowName || 'media_archiver_hub');
+        }
+      },
+    };
+  })();
   const HUB_API_URL = 'http://127.0.0.1:18765/api/manifest';
   const HUB_KNOWN_IDS_URL = 'http://127.0.0.1:18765/api/known-ids';
   const PAGE_DELAY_MIN = 800;
@@ -1147,20 +1372,34 @@
     return entry;
   }
 
+  function isIgnoredTimelineEntryId(entryId) {
+    const id = String(entryId || '').toLowerCase();
+    return (
+      id.startsWith('promoted-') ||
+      id.startsWith('who-to-follow-') ||
+      id.startsWith('who-to-subscribe-') ||
+      id.startsWith('profile-conversation-promoted-') ||
+      id.startsWith('toptabscomponent-')
+    );
+  }
+
   function extractTimelineEntries(json) {
     const tweets = [];
     let bottomCursor = null;
 
-    function collectFromContent(content) {
+    function collectFromContent(content, entryId = '') {
       if (!content || typeof content !== 'object') return;
+      if (isIgnoredTimelineEntryId(entryId)) return;
       if (content.cursorType === 'Bottom' && typeof content.value === 'string' && content.value) {
         bottomCursor = content.value;
         return;
       }
+      if (content.itemContent?.promotedMetadata) return;
       const itemTweet = content.itemContent?.tweet_results?.result;
       if (itemTweet) tweets.push(itemTweet);
       if (Array.isArray(content.items)) {
         for (const sub of content.items) {
+          if (isIgnoredTimelineEntryId(sub?.entryId) || sub?.item?.itemContent?.promotedMetadata) continue;
           const subTweet = sub?.item?.itemContent?.tweet_results?.result;
           if (subTweet) tweets.push(subTweet);
         }
@@ -1175,13 +1414,14 @@
         for (const inst of obj.instructions) {
           if (!inst || typeof inst !== 'object') continue;
           if (Array.isArray(inst.entries)) {
-            for (const entry of inst.entries) collectFromContent(entry?.content);
+            for (const entry of inst.entries) collectFromContent(entry?.content, entry?.entryId);
           }
           if (inst.entry?.content) {
-            collectFromContent(inst.entry.content);
+            collectFromContent(inst.entry.content, inst.entry?.entryId);
           }
           if (Array.isArray(inst.moduleItems)) {
             for (const mi of inst.moduleItems) {
+              if (isIgnoredTimelineEntryId(mi?.entryId) || mi?.item?.itemContent?.promotedMetadata) continue;
               const t = mi?.item?.itemContent?.tweet_results?.result;
               if (t) tweets.push(t);
             }
@@ -1870,22 +2110,7 @@
   }
 
   function fetchTextCrossOrigin(url) {
-    return new Promise((resolve) => {
-      if (typeof GM_xmlhttpRequest === 'function') {
-        GM_xmlhttpRequest({
-          method: 'GET',
-          url,
-          timeout: 8000,
-          onload: (r) => resolve(r.status >= 200 && r.status < 300 ? r.responseText : ''),
-          onerror: () => resolve(''),
-          ontimeout: () => resolve(''),
-        });
-      } else if (typeof origFetch === 'function') {
-        origFetch.call(pageWin, url).then((r) => (r.ok ? r.text() : '')).then(resolve).catch(() => resolve(''));
-      } else {
-        resolve('');
-      }
-    });
+    return mmhTransport.fetchCrossOriginText(url, origFetch);
   }
 
   function parseQueryIdFromBundle(bundleText) {
@@ -1975,31 +2200,12 @@
   }
 
   function fetchHubKnownIds(username) {
-    return new Promise((resolve) => {
-      if (!username || typeof GM_xmlhttpRequest !== 'function') {
-        resolve(new Set());
-        return;
+    if (!username) return Promise.resolve(new Set());
+    return mmhTransport.fetchKnownIds('x', username, HUB_KNOWN_IDS_URL).then((data) => {
+      if (data?.ok && Array.isArray(data.ids)) {
+        return new Set(data.ids.map((x) => String(x)));
       }
-      const url = `${HUB_KNOWN_IDS_URL}?platform=x&username=${encodeURIComponent(username)}`;
-      GM_xmlhttpRequest({
-        method: 'GET',
-        url,
-        timeout: 1500,
-        onload: (r) => {
-          try {
-            if (r.status >= 200 && r.status < 300) {
-              const data = JSON.parse(r.responseText);
-              if (data?.ok && Array.isArray(data.ids)) {
-                resolve(new Set(data.ids.map((x) => String(x))));
-                return;
-              }
-            }
-          } catch (_) {}
-          resolve(new Set());
-        },
-        onerror: () => resolve(new Set()),
-        ontimeout: () => resolve(new Set()),
-      });
+      return new Set();
     });
   }
 
@@ -2014,12 +2220,15 @@
       return { ok: true, skippedDone: true };
     }
 
+    const MAX_CONSECUTIVE_STALE_PAGES = 3;
     const seenCursors = new Set();
+    const seenTweetIdsInSweep = new Set();
     let cursor = shouldRestart ? null : tpl.lastCursor;
     if (cursor) seenCursors.add(cursor);
     let isFirst = shouldRestart;
     let page = 0;
     let totalNew = 0;
+    let staleSweepPages = 0;
 
     while (!state.stopFlag && (isFirst || cursor)) {
       page++;
@@ -2045,6 +2254,7 @@
 
       const { tweets, bottomCursor } = extractTimelineEntries(json);
       let newUnique = 0;
+      let newInThisSweep = 0;
       let newOnPage = 0;
       let knownOnPage = 0;
       for (const raw of tweets) {
@@ -2056,6 +2266,10 @@
             : { forcedMediaKind: tpl.forcedMediaKind || null, enforceOwner: true }
         );
         if (!parsed) continue;
+        if (!seenTweetIdsInSweep.has(parsed.id)) {
+          seenTweetIdsInSweep.add(parsed.id);
+          newInThisSweep++;
+        }
         if (incremental) {
           if (knownIds.has(parsed.id)) knownOnPage++;
           else { newOnPage++; totalNew++; }
@@ -2079,10 +2293,20 @@
         return { ok: true, incrementalStopped: true, addedNew: totalNew };
       }
 
-      tpl.lastCursor = bottomCursor || null;
-      tpl.hasNextPage = !!bottomCursor && tweets.length > 0;
+      if (newInThisSweep > 0) staleSweepPages = 0;
+      else staleSweepPages++;
 
-      if (!tpl.hasNextPage || !bottomCursor || seenCursors.has(bottomCursor) || (tweets.length === 0 && newUnique === 0)) {
+      tpl.lastCursor = bottomCursor || null;
+      tpl.hasNextPage = !!bottomCursor && tweets.length > 0 && staleSweepPages < MAX_CONSECUTIVE_STALE_PAGES;
+
+      if (
+        !tpl.hasNextPage ||
+        !bottomCursor ||
+        seenCursors.has(bottomCursor) ||
+        (tweets.length === 0 && newUnique === 0) ||
+        staleSweepPages >= MAX_CONSECUTIVE_STALE_PAGES
+      ) {
+        tpl.hasNextPage = false;
         tpl.fullSweepDone = true;
         break;
       }
@@ -2438,7 +2662,7 @@
         if (res.ok && res.hub_url) {
           setStatus(t.sentHub(postsArr.length), 'success', mode);
           updateUI();
-          window.open(res.hub_url, 'media_archiver_hub');
+          mmhTransport.openHub(res.hub_url, 'media_archiver_hub');
           return;
         }
       } catch (_) {}
@@ -2450,27 +2674,10 @@
       updateUI();
     };
 
-    if (typeof GM_xmlhttpRequest === 'function') {
-      GM_xmlhttpRequest({
-        method: 'POST',
-        url: HUB_API_URL,
-        headers: { 'Content-Type': 'application/json' },
-        data: JSON.stringify(payload),
-        timeout: 4000,
-        onload: (r) => (r.status >= 200 && r.status < 300 ? onSuccess(r.responseText) : onError()),
-        onerror: onError,
-        ontimeout: onError,
-      });
-    } else if (typeof origFetch === 'function') {
-      origFetch
-        .call(pageWin, HUB_API_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        })
-        .then((r) => (r.ok ? r.text().then(onSuccess) : onError()))
-        .catch(onError);
-    }
+    mmhTransport.postManifest(payload, HUB_API_URL, origFetch).then((r) => {
+      if (r && r.ok) onSuccess(r.text);
+      else onError();
+    });
   }
 
   function importManifestFile(file) {
@@ -2639,6 +2846,10 @@
     if (uiBox || typeof document === 'undefined' || !document.body) return;
     uiBox = document.createElement('div');
     uiBox.id = 'x-archiver-panel';
+    if (mmhTransport.isPanelHidden()) uiBox.style.display = 'none';
+    mmhTransport.onPanelVisibility((hidden) => {
+      if (uiBox) uiBox.style.display = hidden ? 'none' : '';
+    });
     uiBox.style.cssText = [
       'position:fixed',
       'right:16px',

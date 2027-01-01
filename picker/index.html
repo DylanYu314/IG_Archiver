@@ -885,7 +885,7 @@
           <span class="tip" id="tipPreferYtdlp">?</span>
         </label>
         <label class="opt-item">
-          <input type="checkbox" id="optSplit" />
+          <input type="checkbox" id="optSplit" checked />
           <span id="lblSplit"></span>
           <span class="tip" id="tipSplit">?</span>
         </label>
@@ -999,6 +999,12 @@
           <input type="number" id="optReelBatch" min="0" step="5" value="0" />
           <span class="tip" id="tipReelBatch">?</span>
         </label>
+
+        <label class="opt-item">
+          <input type="checkbox" id="optCompatJpg" />
+          <span id="lblCompatJpg"></span>
+          <span class="tip" id="tipCompatJpg">?</span>
+        </label>
       </div>
 
       <label class="opt-item" id="cookiesOptWrap">
@@ -1040,7 +1046,7 @@
 
   <script>
     const LANG_KEY = 'ig_picker_lang_v1';
-    const EXPECTED_HUB_VERSION = '3.4';
+    const EXPECTED_HUB_VERSION = '3.5';
     const GROUP_COLORS = ['#8b5cf6', '#06b6d4', '#f59e0b', '#ec4899', '#10b981', '#f97316'];
 
     const PLATFORM_ALIASES = {
@@ -1189,6 +1195,8 @@
         tipOnly: '通常选「全部内容」即可；如果只想补下视频可选第三项。',
         lblReelBatch: '视频分批上限:',
         tipReelBatch: '0 = 不限；填入如 15 表示每次最多下 15 条视频，降低限流风险。',
+        lblCompatJpg: '图片兼容存为 JPG',
+        tipCompatJpg: '把 WebP 等图片格式兼容转存/命名为 .jpg，方便老旧相册软件查看。',
         lblCookies: '浏览器登录态:',
         cookiesNone: '不使用（默认）',
         tipCookies: '仅在下载私密账号或登录受限视频失败时选用（Windows 下选 Chrome 需先关闭浏览器）。',
@@ -1228,8 +1236,26 @@
         diagNoYtdlp: '💡 未检测到 yt-dlp：请在终端运行 pip install -U yt-dlp，重启 start.bat 后点「🔄 重试失败项」。',
         diagFfmpeg: '💡 ffmpeg 合并音视频失败：请确认已安装 ffmpeg 且在系统 PATH 中。',
         diagGeneric: '💡 部分视频或媒体下载失败：可先展开下方日志查看具体报错，然后点击「🔄 重试失败项」。',
+        diagCompanionOptional: (n) => `ℹ️ 其中 ${n} 项需要 yt-dlp / ffmpeg（如 IG 1080p DASH Reels、X 直播或 Pixiv 动图转 MP4；动图原始 ZIP 已保留）。如需完整转码/高清合并，可安装可选的 Media Manifest Hub 桌面端。`,
+        extPillStandalone: '🧩 插件独立模式（无需后台）',
+        extPillPixivDnr: 'Pixiv 原图 ✓',
+        extModeFolder: '📁 直存文件夹（零弹窗）',
+        extModeZip: '📦 打包单文件 ZIP（1次保存）',
+        extModeToggleTitle: '点击切换：直存本地文件夹（仅选1次目录，真磁盘去重） ↔ 打包成单个 ZIP 下载',
+        extPickFolderPill: (name) => (name ? `📂 目标目录: ${name}` : '📂 选择保存文件夹'),
+        extPickFolderTitle: '选择要保存归档的本地文件夹（仅选一次，不再逐个弹窗）',
+        extPickFolderCancelled: '已取消选择文件夹',
+        extFolderSelected: (name) => `已选定保存文件夹：${name}（之后点下载直接写入，不弹窗）`,
+        extResetLedger: '↺ 清空已下记录',
+        extResetLedgerTitle: '清除本账号在浏览器扩展中记录的已下载标记（删文件后重下可用）',
+        extResetLedgerDone: '已清除本账号的扩展下载记录',
+        extPushDesktop: '🖥️ 转交桌面端',
+        extPushDesktopTitle: '若已打开桌面端 / start.bat，点击将当前清单推送到桌面增强模式',
+        extPushDesktopErr: '未检测到本地桌面端（127.0.0.1:18765）；可直接留在当前纯插件模式下载。',
+        dropTitleExt: '在支持页面点「2. 发送到总控台」，或将 <code>*_manifest.json</code> 拖到这里',
+        dropSubExt: '当前为纯插件独立模式（零后台依赖）：支持四平台可视化单选、分文件夹直下与离线文档导出。',
         dropTitleHub: '在浏览器脚本点「发送到总控台」，或将 <code>*_manifest.json</code> 拖到这里',
-        dropSubHub: '已连接本地总控台：支持 Instagram / X / Pinterest 清单预览、单选与一键本地下载。',
+        dropSubHub: '已连接本地总控台：支持 Instagram / X / Pinterest / Pixiv 清单预览、单选与一键本地下载。',
         dropTitleOffline: '将 <code>*_manifest.json</code> 拖到这里，或点击上方「导入 JSON」',
         dropSubOffline: '当前为离线模式。双击运行 <code>start.bat</code> / <code>start.sh</code> 即可启用一键下载。',
         modalLink: '打开原帖',
@@ -1263,6 +1289,14 @@
         errMissingPosts: 'JSON 缺少 posts 数组',
         errLoad: (msg) => '读取 JSON 失败：' + msg,
         noHubManifest: '本地总控台暂时还没有收到抓取数据。',
+        archiveDirPill: (name) => `📁 保存目录: ${name}`,
+        archiveDirTitle: '点击更改本地归档保存根目录（支持无缝指向已有下载目录）',
+        archiveDirPrompt: '输入新的本地归档根目录绝对路径（留空或取消则保持不变）：',
+        archiveDirUpdated: (p) => `已切换保存目录至：${p}`,
+        archiveDirErr: (e) => `切换保存目录失败：${e}`,
+        installToolTitle: (tool) => `点击由总控台自动下载安装 ${tool} 到本地工具目录`,
+        toolInstalling: (tool, pct) => `${tool} 安装中 ${pct ? `${pct}%` : '...'}`,
+        toolInstallFailed: (tool, err) => `${tool} 安装失败：${err}`,
       },
       en: {
         htmlLang: 'en',
@@ -1385,6 +1419,8 @@
         tipOnly: 'Keep "Everything" for normal downloads.',
         lblReelBatch: 'Video batch cap:',
         tipReelBatch: '0 = unlimited; set e.g. 15 to cap yt-dlp videos per run to avoid rate limits.',
+        lblCompatJpg: 'Save images as JPG',
+        tipCompatJpg: 'Convert/save WebP or PNG images as .jpg for maximum viewer compatibility.',
         lblCookies: 'Browser Cookies:',
         cookiesNone: 'None (default)',
         tipCookies: 'Only needed for private/login-gated videos (close Chrome on Windows first).',
@@ -1424,8 +1460,26 @@
         diagNoYtdlp: '💡 yt-dlp not found: run "pip install -U yt-dlp", restart start.bat, then click "🔄 Retry Failed".',
         diagFfmpeg: '💡 ffmpeg merge error: verify ffmpeg is installed and on PATH.',
         diagGeneric: '💡 Some items failed: check the log below for details and click "🔄 Retry Failed".',
+        diagCompanionOptional: (n) => `ℹ️ ${n} item(s) require yt-dlp/ffmpeg (e.g., 1080p DASH Reels, livestreams, or Ugoira→MP4; raw Ugoira ZIPs were saved). Install the optional Media Manifest Hub Desktop App to unlock them.`,
+        extPillStandalone: '🧩 Standalone Extension (No Backend)',
+        extPillPixivDnr: 'Pixiv Originals ✓',
+        extModeFolder: '📁 Direct Folder (0 Popups)',
+        extModeZip: '📦 Single ZIP (1 Save)',
+        extModeToggleTitle: 'Click to toggle: Direct Folder write (pick folder once, true disk dedup) vs Single ZIP archive',
+        extPickFolderPill: (name) => (name ? `📂 Folder: ${name}` : '📂 Choose Save Folder'),
+        extPickFolderTitle: 'Choose destination folder once (zero per-file Save As popups)',
+        extPickFolderCancelled: 'Folder selection cancelled',
+        extFolderSelected: (name) => `Destination folder set: ${name} (downloads write directly with 0 popups)`,
+        extResetLedger: '↺ Clear Ledger',
+        extResetLedgerTitle: 'Reset this account’s extension download ledger (useful after deleting local files)',
+        extResetLedgerDone: 'Cleared extension download ledger for this account',
+        extPushDesktop: '🖥️ Send to Desktop App',
+        extPushDesktopTitle: 'If Desktop App / start.bat is running, hand off this manifest for yt-dlp/ffmpeg features',
+        extPushDesktopErr: 'Desktop App not detected on 127.0.0.1:18765 — you can keep downloading directly here.',
+        dropTitleExt: 'Click "2. Send to Hub" on any supported site, or drop <code>*_manifest.json</code> here',
+        dropSubExt: 'Pure Extension Standalone Mode (zero backend): visual picking, multi-folder browser downloads & offline docs.',
         dropTitleHub: 'Click "Send to Hub" in your browser userscript, or drop <code>*_manifest.json</code> here',
-        dropSubHub: 'Connected to Local Control Hub: preview, filter, and download Instagram / X / Pinterest manifests.',
+        dropSubHub: 'Connected to Local Control Hub: preview, filter, and download Instagram / X / Pinterest / Pixiv manifests.',
         dropTitleOffline: 'Drop <code>*_manifest.json</code> here, or click "Import JSON" above',
         dropSubOffline: 'Running in offline mode. Launch <code>start.bat</code> / <code>start.sh</code> for direct downloads.',
         modalLink: 'Open Original',
@@ -1459,6 +1513,14 @@
         errMissingPosts: 'JSON is missing a posts array',
         errLoad: (msg) => 'Failed to load JSON: ' + msg,
         noHubManifest: 'No manifest pushed from the userscript yet.',
+        archiveDirPill: (name) => `📁 Save Dir: ${name}`,
+        archiveDirTitle: 'Click to change the local archive root folder',
+        archiveDirPrompt: 'Enter an absolute path for your local archive root folder (Cancel to keep current):',
+        archiveDirUpdated: (p) => `Archive folder updated: ${p}`,
+        archiveDirErr: (e) => `Failed to update folder: ${e}`,
+        installToolTitle: (tool) => `Click to auto-download and install ${tool} into the local Hub tools folder`,
+        toolInstalling: (tool, pct) => `Installing ${tool} ${pct ? `${pct}%` : '...'}`,
+        toolInstallFailed: (tool, err) => `${tool} install failed: ${err}`,
       },
     };
 
@@ -1478,6 +1540,14 @@
     const state = {
       lang: detectLang(),
       hubMode: false,
+      extMode: false,
+      extSaveMode: 'folder',
+      extDirHandle: null,
+      desktopMode: false,
+      dataDir: '',
+      isCustomDataDir: false,
+      toolTasks: {},
+      lastExtDownloadId: null,
       hubVersion: '',
       env: null,
       supportedPlatforms: { instagram: true, x: false, pinterest: false, pixiv: false },
@@ -1530,6 +1600,10 @@
       const cols = new Set();
       for (const c of p.collections || []) if (c) cols.add(String(c));
       if (p.collection_name) cols.add(String(p.collection_name));
+      if (Array.isArray(p.board_path) && p.board_path.length > 0) {
+        cols.add(String(p.board_path[0]));
+        if (p.board_path.length > 1) cols.add(p.board_path.map(String).join(' / '));
+      }
       if (p.folder_name) cols.add(String(p.folder_name));
       if (p.board_name) cols.add(String(p.board_name));
       for (const bt of p.bookmark_tags || []) if (bt) cols.add(String(bt));
@@ -1537,6 +1611,9 @@
     }
 
     function getPostPrimaryCollection(p) {
+      if (Array.isArray(p.board_path) && p.board_path.length > 1) {
+        return p.board_path.map(String).join(' / ');
+      }
       return String(p.collection_name || p.folder_name || p.board_name || (p.collections && p.collections[0]) || '');
     }
 
@@ -1562,10 +1639,35 @@
 
     function resolvePreviewUrl(rawUrl) {
       const u = String(rawUrl || '');
-      if (state.hubMode && /^https:\/\/[is]\.pximg\.net\//i.test(u)) {
+      if (state.hubMode && !state.extMode && /^https:\/\/[is]\.pximg\.net\//i.test(u)) {
         return `/api/pixiv-img?url=${encodeURIComponent(u)}`;
       }
       return u;
+    }
+
+    function applyPreviewImage(img, urlStr) {
+      const u = String(urlStr || '');
+      const isExtPixiv = state.extMode && /^https:\/\/[is]\.pximg\.net\//i.test(u);
+      if (!isExtPixiv) {
+        img.referrerPolicy = 'no-referrer';
+        img.src = u;
+        return;
+      }
+      // In MV3 Extension mode, let DNR inject Referer: https://www.pixiv.net/ (do not force no-referrer),
+      // and automatically fall back to extension fetch() -> Blob ObjectURL if <img> is blocked.
+      img.onerror = () => {
+        if (img.dataset.mmhRetried) return;
+        img.dataset.mmhRetried = '1';
+        fetch(u, { credentials: 'omit' })
+          .then((r) => (r.ok ? r.blob() : null))
+          .then((blob) => {
+            if (!blob) return;
+            const objUrl = URL.createObjectURL(blob);
+            img.src = objUrl;
+          })
+          .catch(() => {});
+      };
+      img.src = u;
     }
 
     function getMediaThumb(m) {
@@ -1638,17 +1740,186 @@
         box.appendChild(p);
         return;
       }
+      const t = getT();
+      if (state.extMode) {
+        const p1 = document.createElement('span');
+        p1.className = 'pill ok';
+        p1.textContent = t.extPillStandalone;
+        box.appendChild(p1);
+
+        const canFolder = !!(window.MMHExtDownloader && window.MMHExtDownloader.supportsDirectoryPicker());
+        const useFolder = canFolder && state.extSaveMode === 'folder';
+        const modePill = document.createElement('span');
+        modePill.className = 'pill ok';
+        modePill.textContent = useFolder ? t.extModeFolder : t.extModeZip;
+        if (canFolder) {
+          modePill.style.cursor = 'pointer';
+          modePill.title = t.extModeToggleTitle;
+          modePill.onclick = () => {
+            state.extSaveMode = state.extSaveMode === 'folder' ? 'zip' : 'folder';
+            renderEnvPills();
+          };
+        }
+        box.appendChild(modePill);
+
+        if (useFolder) {
+          const folderPill = document.createElement('span');
+          folderPill.className = `pill ${state.extDirHandle ? 'ok' : 'warn'}`;
+          folderPill.style.cursor = 'pointer';
+          folderPill.textContent = t.extPickFolderPill(state.extDirHandle?.name || '');
+          folderPill.title = t.extPickFolderTitle;
+          folderPill.onclick = () => pickExtensionSaveFolder();
+          box.appendChild(folderPill);
+        }
+
+        if (state.manifest && state.manifest.username) {
+          const resetPill = document.createElement('span');
+          resetPill.className = 'pill';
+          resetPill.style.cursor = 'pointer';
+          resetPill.textContent = t.extResetLedger;
+          resetPill.title = t.extResetLedgerTitle;
+          resetPill.onclick = async () => {
+            if (window.MMHExtStore) {
+              await window.MMHExtStore.clearDownloadedIds(state.platform, state.manifest.username);
+              state.localIds = new Set();
+              updateLocalControlsUI();
+              renderGrid();
+              $('#jobStatus').textContent = t.extResetLedgerDone;
+              $('#jobStatus').style.color = '#4ade80';
+            }
+          };
+          box.appendChild(resetPill);
+
+          const pushPill = document.createElement('span');
+          pushPill.className = 'pill';
+          pushPill.style.cursor = 'pointer';
+          pushPill.textContent = t.extPushDesktop;
+          pushPill.title = t.extPushDesktopTitle;
+          pushPill.onclick = async () => {
+            const api = typeof browser !== 'undefined' ? browser : typeof chrome !== 'undefined' ? chrome : null;
+            if (!api?.runtime?.sendMessage) return;
+            const res = await api.runtime.sendMessage({
+              type: 'picker:push-to-hub',
+              manifest: { ...state.manifest, platform: state.platform },
+            }).catch(() => null);
+            if (!res || !res.ok) {
+              $('#jobStatus').textContent = t.extPushDesktopErr;
+              $('#jobStatus').style.color = '#fbbf24';
+            }
+          };
+          box.appendChild(pushPill);
+        }
+        return;
+      }
       const env = state.env || {};
       const items = [
-        [`Python ${env.python || '✓'}`, true],
-        [`yt-dlp ${env.ytdlp ? '✓' : '✗'}`, !!env.ytdlp],
-        [`ffmpeg ${env.ffmpeg ? '✓' : '✗'}`, !!env.ffmpeg],
+        { key: 'python', label: `Python ${env.python || '✓'}`, ok: true, installable: false },
+        { key: 'yt-dlp', label: `yt-dlp ${env.ytdlp ? '✓' : '+ Install'}`, ok: !!env.ytdlp, installable: !env.ytdlp },
+        { key: 'ffmpeg', label: `ffmpeg ${env.ffmpeg ? '✓' : '+ Install'}`, ok: !!env.ffmpeg, installable: !env.ffmpeg },
       ];
-      for (const [label, ok] of items) {
+      for (const it of items) {
+        const task = state.toolTasks[it.key];
         const p = document.createElement('span');
-        p.className = `pill ${ok ? 'ok' : 'warn'}`;
-        p.textContent = label;
+        if (task && task.status === 'installing') {
+          p.className = 'pill warn';
+          p.textContent = t.toolInstalling(it.key, task.progress);
+        } else {
+          p.className = `pill ${it.ok ? 'ok' : 'warn'}`;
+          p.textContent = it.label;
+          if (it.installable) {
+            p.style.cursor = 'pointer';
+            p.title = t.installToolTitle(it.key);
+            p.onclick = () => triggerToolInstall(it.key);
+          }
+        }
         box.appendChild(p);
+      }
+
+      if (state.dataDir) {
+        const parts = state.dataDir.replace(/[\\/]+$/, '').split(/[\\/]/);
+        const shortName = parts[parts.length - 1] || state.dataDir;
+        const dirPill = document.createElement('span');
+        dirPill.className = 'pill ok';
+        dirPill.style.cursor = 'pointer';
+        dirPill.textContent = t.archiveDirPill(shortName);
+        dirPill.title = `${state.dataDir}\n${t.archiveDirTitle}`;
+        dirPill.onclick = () => changeArchiveDir();
+        box.appendChild(dirPill);
+      }
+    }
+
+    async function triggerToolInstall(toolName) {
+      if (!state.hubMode) return;
+      const t = getT();
+      try {
+        const resp = await fetch('/api/tools/install', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tool: toolName }),
+        });
+        const data = await resp.json();
+        if (!data.ok) {
+          $('#jobStatus').textContent = t.toolInstallFailed(toolName, data.message || data.error || 'Error');
+          $('#jobStatus').style.color = '#f87171';
+          return;
+        }
+        state.toolTasks[toolName] = { status: 'installing', progress: 5 };
+        renderEnvPills();
+        pollToolInstallStatus(toolName);
+      } catch (err) {
+        $('#jobStatus').textContent = t.toolInstallFailed(toolName, err.message || err);
+        $('#jobStatus').style.color = '#f87171';
+      }
+    }
+
+    async function pollToolInstallStatus(toolName) {
+      try {
+        const resp = await fetch('/api/tools/status');
+        const data = await resp.json();
+        if (!data.ok) return;
+        if (data.env) state.env = data.env;
+        state.toolTasks = data.tasks || {};
+        renderEnvPills();
+        const task = state.toolTasks[toolName];
+        if (task && task.status === 'installing') {
+          setTimeout(() => pollToolInstallStatus(toolName), 800);
+        } else if (task && task.status === 'error') {
+          $('#jobStatus').textContent = getT().toolInstallFailed(toolName, task.error || 'Error');
+          $('#jobStatus').style.color = '#f87171';
+        }
+      } catch (_) {}
+    }
+
+    async function changeArchiveDir() {
+      if (!state.hubMode) return;
+      const t = getT();
+      let picked = null;
+      try {
+        if (window.__TAURI__?.dialog?.open) {
+          picked = await window.__TAURI__.dialog.open({ directory: true, defaultPath: state.dataDir || undefined });
+        }
+      } catch (_) {}
+      if (!picked) {
+        picked = window.prompt(t.archiveDirPrompt, state.dataDir || '');
+      }
+      if (!picked || !String(picked).trim()) return;
+      try {
+        const resp = await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ data_dir: String(picked).trim() }),
+        });
+        const data = await resp.json();
+        if (!data.ok) throw new Error(data.error || 'Failed');
+        state.dataDir = data.data_dir || '';
+        state.isCustomDataDir = !!data.is_custom_data_dir;
+        renderEnvPills();
+        $('#jobStatus').textContent = t.archiveDirUpdated(state.dataDir);
+        $('#jobStatus').style.color = '#4ade80';
+        refreshLocalStatus();
+      } catch (err) {
+        $('#jobStatus').textContent = t.archiveDirErr(err.message || err);
+        $('#jobStatus').style.color = '#f87171';
       }
     }
 
@@ -1657,7 +1928,7 @@
       const dropBox = $('#dropScripts');
       const t = getT();
       const list = Array.isArray(state.userscripts) ? state.userscripts : [];
-      if (!state.hubMode || list.length === 0) {
+      if (!state.hubMode || state.extMode || list.length === 0) {
         sel.style.display = 'none';
         dropBox.classList.remove('visible');
         return;
@@ -1871,6 +2142,8 @@
 
       $('#lblReelBatch').textContent = t.lblReelBatch;
       $('#tipReelBatch').title = t.tipReelBatch;
+      $('#lblCompatJpg').textContent = t.lblCompatJpg;
+      $('#tipCompatJpg').title = t.tipCompatJpg;
       $('#lblCookies').textContent = t.lblCookies;
       $('#optCookies').options[0].textContent = t.cookiesNone;
       $('#tipCookies').title = t.tipCookies;
@@ -1883,8 +2156,8 @@
       $('#hubManifestSelect').title = t.recentPushesTitle;
       renderJobsBar();
 
-      $('#dropTitle').innerHTML = state.hubMode ? t.dropTitleHub : t.dropTitleOffline;
-      $('#dropSub').innerHTML = state.hubMode ? t.dropSubHub : t.dropSubOffline;
+      $('#dropTitle').innerHTML = state.extMode ? t.dropTitleExt : state.hubMode ? t.dropTitleHub : t.dropTitleOffline;
+      $('#dropSub').innerHTML = state.extMode ? t.dropSubExt : state.hubMode ? t.dropSubHub : t.dropSubOffline;
       $('#modalLink').textContent = t.modalLink;
       $('#modalClose').textContent = t.modalClose;
       $('#modalSelectAll').textContent = t.modalSelectAll;
@@ -2136,6 +2409,23 @@
     async function refreshLocalStatus() {
       if (!state.hubMode || !state.manifest || !state.manifest.username) return;
       const targetManifest = state.manifest;
+      if (state.extMode) {
+        if (!window.MMHExtStore) return;
+        try {
+          const rec = await window.MMHExtStore.getDownloadedIds(state.platform, targetManifest.username);
+          if (state.manifest !== targetManifest) return;
+          const knownSet = new Set(Array.isArray(rec?.ids) ? rec.ids.map(String) : []);
+          const existing = [];
+          for (const p of targetManifest.posts || []) {
+            const pid = getPostId(p);
+            if (pid && knownSet.has(pid)) existing.push(pid);
+          }
+          state.localIds = new Set(existing);
+          updateLocalControlsUI();
+          renderGrid();
+        } catch (_) {}
+        return;
+      }
       try {
         const posts = targetManifest.posts || [];
         const postIds = posts.map((p) => getPostId(p)).filter(Boolean);
@@ -2379,8 +2669,7 @@
 
       const img = document.createElement('img');
       img.loading = 'lazy';
-      img.referrerPolicy = 'no-referrer';
-      img.src = getMediaThumb(m);
+      applyPreviewImage(img, getMediaThumb(m));
       img.alt = getPostId(p);
       wrap.appendChild(img);
 
@@ -2443,8 +2732,7 @@
 
       const img = document.createElement('img');
       img.loading = 'lazy';
-      img.referrerPolicy = 'no-referrer';
-      img.src = getMediaThumb(m0);
+      applyPreviewImage(img, getMediaThumb(m0));
       img.alt = getPostId(p);
       wrap.appendChild(img);
 
@@ -2553,11 +2841,10 @@
         slide.appendChild(v);
       } else {
         const img = document.createElement('img');
-        img.referrerPolicy = 'no-referrer';
         const rawSrc = m.type === 'ugoira'
           ? (m.thumbnail_url || '')
           : (m.url || m.base_url || m.thumbnail_url || '');
-        img.src = resolvePreviewUrl(rawSrc);
+        applyPreviewImage(img, resolvePreviewUrl(rawSrc));
         slide.appendChild(img);
         if (m.missing_url) {
           const note = document.createElement('div');
@@ -2782,18 +3069,24 @@
     async function refreshRecentManifests() {
       if (!state.hubMode) return;
       try {
-        const resp = await fetch('/api/manifests');
-        if (!resp.ok) return;
-        const data = await resp.json();
-        if (!data.ok || !Array.isArray(data.manifests)) return;
-        state.recentManifests = data.manifests;
+        let manifests = null;
+        if (state.extMode && window.MMHExtStore) {
+          manifests = await window.MMHExtStore.listManifests();
+        } else {
+          const resp = await fetch('/api/manifests');
+          if (!resp.ok) return;
+          const data = await resp.json();
+          if (!data.ok || !Array.isArray(data.manifests)) return;
+          manifests = data.manifests;
+        }
+        state.recentManifests = manifests;
         const sel = $('#hubManifestSelect');
-        if (data.manifests.length <= 1) {
+        if (manifests.length <= 1) {
           sel.style.display = 'none';
           return;
         }
         sel.innerHTML = '';
-        for (const m of data.manifests) {
+        for (const m of manifests) {
           const opt = document.createElement('option');
           opt.value = m.id;
           opt.textContent = `${m.label} (${m.post_count})`;
@@ -2805,6 +3098,22 @@
     }
 
     async function fetchHubManifest(id = null, silent = false) {
+      if (state.extMode && window.MMHExtStore) {
+        const rec = await window.MMHExtStore.getManifest(id || null);
+        if (!rec || !rec.manifest) {
+          if (!silent) alert(getT().noHubManifest);
+          return false;
+        }
+        state.manifestId = rec.id || id;
+        loadManifestObject(rec.manifest);
+        renderEnvPills();
+        if (state.manifestId) {
+          const sel = $('#hubManifestSelect');
+          if (sel) sel.value = state.manifestId;
+        }
+        await refreshRecentManifests();
+        return true;
+      }
       const url = id ? `/api/manifest?id=${encodeURIComponent(id)}` : '/api/manifest/latest';
       const resp = await fetch(url);
       if (!resp.ok) {
@@ -2840,6 +3149,9 @@
       if (tags.has('login_wall')) tips.push(t.diagLogin);
       if (tags.has('no_ytdlp')) tips.push(t.diagNoYtdlp);
       if (tags.has('ffmpeg_error')) tips.push(t.diagFfmpeg);
+      if (tags.has('desktop_companion_optional') && sum && sum.companion_needed > 0) {
+        tips.push(t.diagCompanionOptional(sum.companion_needed));
+      }
       if (tips.length === 0 && (job.status === 'error' || job.status === 'partial' || (sum && sum.failed > 0))) {
         tips.push(t.diagGeneric);
       }
@@ -2928,6 +3240,14 @@
         state.logOffset = 0;
       }
       renderJobsBar();
+      if (state.extMode) {
+        const act = getActiveJobMeta();
+        if (act && Array.isArray(act.lines)) {
+          jobsLogBox.textContent = act.lines.join('\n');
+          jobsLogBox.scrollTop = jobsLogBox.scrollHeight;
+        }
+        return;
+      }
       pollActiveJob();
     }
 
@@ -2961,6 +3281,26 @@
     }
 
     async function initHub() {
+      if (
+        (location.protocol === 'chrome-extension:' || location.protocol === 'moz-extension:') &&
+        window.MMHExtStore &&
+        window.MMHExtDownloader
+      ) {
+        state.extMode = true;
+        state.extSaveMode = window.MMHExtDownloader.supportsDirectoryPicker() ? 'folder' : 'zip';
+        state.hubMode = true;
+        state.supportedPlatforms = { instagram: true, x: true, pinterest: true, pixiv: true };
+        $('#refreshHubBtn').style.display = 'inline-block';
+        applyStaticLang();
+        const qsExtId = new URLSearchParams(location.search).get('ext_id');
+        if (qsExtId) {
+          await fetchHubManifest(qsExtId, true);
+        } else {
+          await fetchHubManifest(null, true);
+        }
+        await refreshRecentManifests();
+        return;
+      }
       if (!location.protocol.startsWith('http')) return;
       try {
         const resp = await fetch('/api/health');
@@ -2968,6 +3308,9 @@
         const data = await resp.json();
         if (!data.ok) return;
         state.hubMode = true;
+        state.desktopMode = !!data.desktop_mode;
+        state.dataDir = String(data.data_dir || '');
+        state.isCustomDataDir = !!data.is_custom_data_dir;
         state.env = data.env;
         state.hubVersion = String(data.hub_version || '');
         if (data.supported_platforms && typeof data.supported_platforms === 'object') {
@@ -3038,8 +3381,107 @@
         split_folders: $('#optSplit').checked,
         save_captions: $('#optSaveCaptions').checked,
         reel_batch: parseInt($('#optReelBatch').value, 10) || 0,
+        compat_jpg: $('#optCompatJpg').checked,
         cookies_from_browser: $('#optCookies').value,
       };
+    }
+
+    async function pickExtensionSaveFolder() {
+      if (!window.MMHExtDownloader || !window.MMHExtDownloader.supportsDirectoryPicker()) return null;
+      const t = getT();
+      try {
+        const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        state.extDirHandle = handle;
+        renderEnvPills();
+        $('#jobStatus').textContent = t.extFolderSelected(handle.name || 'folder');
+        $('#jobStatus').style.color = '#4ade80';
+        return handle;
+      } catch (_) {
+        $('#jobStatus').textContent = t.extPickFolderCancelled;
+        $('#jobStatus').style.color = '#fbbf24';
+        return null;
+      }
+    }
+
+    async function startExtensionDownload(manifestObj, options, onlyCodes = null, suffix = '') {
+      const t = getT();
+      const canFolder = !!(window.MMHExtDownloader && window.MMHExtDownloader.supportsDirectoryPicker());
+      const wantFolder = canFolder && state.extSaveMode === 'folder';
+      let dirHandle = null;
+      if (wantFolder && !options.dry_run) {
+        dirHandle = state.extDirHandle || (await pickExtensionSaveFolder());
+        if (!dirHandle) return;
+      } else if (wantFolder && state.extDirHandle) {
+        dirHandle = state.extDirHandle;
+      }
+
+      const jobId = `ext_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const baseLabel = window.MMHExtStore
+        ? window.MMHExtStore.summarizeManifestLabel(manifestObj)
+        : `@${manifestObj.username || 'archive'}`;
+      const jobLabel = `${baseLabel}${options.dry_run ? ' [Dry Run]' : ''}${suffix ? ` ${suffix}` : ''}`;
+      const job = {
+        job_id: jobId,
+        platform: state.platform,
+        username: manifestObj.username || '',
+        label: jobLabel,
+        status: 'running',
+        exit_code: null,
+        summary: null,
+        can_retry: false,
+        created_at: Date.now() / 1000,
+        lines: [],
+        manifest: manifestObj,
+        options: { ...options },
+        controller: null,
+      };
+      state.jobs.unshift(job);
+      if (state.jobs.length > 15) state.jobs.length = 15;
+      selectJob(jobId, true);
+      jobsSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+      const appendLine = (line) => {
+        job.lines.push(line);
+        if (state.activeJobId === jobId) {
+          jobsLogBox.textContent += (jobsLogBox.textContent ? '\n' : '') + line;
+          jobsLogBox.scrollTop = jobsLogBox.scrollHeight;
+        }
+      };
+
+      const res = await window.MMHExtDownloader.runDownloadJob(manifestObj, options, {
+        dirHandle,
+        onlyCodes,
+        onController: (ctrl) => { job.controller = ctrl; },
+        onLog: appendLine,
+        onProgress: ({ downloaded, skipped, failed, total }) => {
+          if (state.activeJobId === jobId) {
+            $('#jobStatus').textContent = `${jobLabel} · ${downloaded + skipped + failed}/${total}`;
+          }
+        },
+      });
+
+      job.status = res.status;
+      job.summary = res.summary;
+      job.exit_code = res.status === 'done' ? 0 : 1;
+      job.can_retry = res.status !== 'done' && !options.dry_run;
+
+      if (res.status === 'done') {
+        $('#jobStatus').textContent = `${jobLabel} · ${t.jobDone}`;
+        $('#jobStatus').style.color = '#4ade80';
+      } else if (res.status === 'partial') {
+        $('#jobStatus').textContent = `${jobLabel} · ${t.jobBadgePartial}`;
+        $('#jobStatus').style.color = '#fbbf24';
+      } else if (res.status === 'stopped') {
+        $('#jobStatus').textContent = `${jobLabel} · ${t.jobStopped}`;
+        $('#jobStatus').style.color = '#fbbf24';
+      } else {
+        $('#jobStatus').textContent = `${jobLabel} · ${t.jobErr(1)}`;
+        $('#jobStatus').style.color = '#f87171';
+      }
+      renderJobsBar();
+      updateStats();
+      updateSteps();
+      refreshLocalStatus();
     }
 
     async function startDownload() {
@@ -3052,6 +3494,19 @@
       $('#jobStatus').style.color = '#93c5fd';
       updateStats();
       updateSteps();
+
+      if (state.extMode && window.MMHExtDownloader) {
+        try {
+          await startExtensionDownload({ ...state.manifest, platform: state.platform }, options);
+        } catch (err) {
+          $('#jobStatus').textContent = String(err.message || err);
+          $('#jobStatus').style.color = '#f87171';
+        } finally {
+          state.startingDownload = false;
+          updateStats();
+        }
+        return;
+      }
 
       try {
         const resp = await fetch('/api/download', {
@@ -3151,12 +3606,28 @@
 
     async function stopActiveJob() {
       if (!state.activeJobId) return;
+      if (state.extMode) {
+        const act = getActiveJobMeta();
+        if (act?.controller) act.controller.stop();
+        return;
+      }
       await fetch(`/api/job/${encodeURIComponent(state.activeJobId)}/stop`, { method: 'POST' }).catch(() => {});
       syncJobsFromServer(false);
     }
 
     async function retryActiveJob() {
       if (!state.activeJobId) return;
+      if (state.extMode && window.MMHExtDownloader) {
+        const act = getActiveJobMeta();
+        if (!act || !act.manifest) return;
+        const failedCodes = Array.isArray(act.summary?.failed_codes) && act.summary.failed_codes.length > 0
+          ? act.summary.failed_codes
+          : null;
+        const retryOpts = { ...(act.options || {}), dry_run: false, force: $('#optForce').checked };
+        const suffix = failedCodes ? `[Retry ${failedCodes.length}]` : '[Retry]';
+        await startExtensionDownload(act.manifest, retryOpts, failedCodes, suffix);
+        return;
+      }
       try {
         const resp = await fetch(`/api/job/${encodeURIComponent(state.activeJobId)}/retry`, {
           method: 'POST',
@@ -3193,6 +3664,15 @@
 
     async function openFolderFor(username, platform) {
       if (!state.hubMode || !username) return;
+      if (state.extMode) {
+        if (window.MMHExtDownloader && window.MMHExtDownloader.supportsDirectoryPicker() && state.extSaveMode === 'folder') {
+          await pickExtensionSaveFolder();
+          return;
+        }
+        const api = typeof browser !== 'undefined' ? browser : typeof chrome !== 'undefined' ? chrome : null;
+        if (api?.downloads?.showDefaultFolder) api.downloads.showDefaultFolder();
+        return;
+      }
       await fetch('/api/open-folder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -3228,7 +3708,8 @@
     $('#hubManifestSelect').onchange = (e) => {
       const id = e.target.value;
       if (id) {
-        history.replaceState(null, '', `/?id=${encodeURIComponent(id)}`);
+        const param = state.extMode ? 'ext_id' : 'id';
+        history.replaceState(null, '', `?${param}=${encodeURIComponent(id)}`);
         fetchHubManifest(id, false);
       }
     };

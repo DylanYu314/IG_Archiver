@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Manifest Archiver
 // @namespace    local.pixiv.archiver
-// @version      1.0.0
+// @version      1.0.1
 // @description  Two-card UI (Artist Works / Bookmarks) + Illust/Manga/Ugoira/Novel/Collections + Public/Private & Bookmark Tags + Deleted/Masked work tracking + Incremental mode + IndexedDB + 429 protection + Local Hub bridge (schema v3)
 // @match        https://www.pixiv.net/*
 // @downloadURL  https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/pixiv-archiver.user.js
@@ -17,6 +17,231 @@
   'use strict';
 
   const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  const __MMH_RUNTIME__ = 'userscript';
+  const __MMH_PLATFORM__ = 'pixiv';
+  if (
+    typeof document !== 'undefined' &&
+    typeof globalThis.__PIXIV_ARCHIVER_EXPOSE__ !== 'function' &&
+    pageWin.__MMH_LOADED_PIXIV__
+  ) {
+    return;
+  }
+  if (typeof document !== 'undefined' && typeof globalThis.__PIXIV_ARCHIVER_EXPOSE__ !== 'function') {
+    pageWin.__MMH_LOADED_PIXIV__ = __MMH_RUNTIME__;
+  }
+  // ---- Unified Transport Bridge (Userscript GM_* / MV3 Extension / Fallback) ----
+  const mmhTransport = (() => {
+    const BRIDGE_PROTO = 'mmh-mv3-bridge-v1';
+    const isExtRuntime = typeof __MMH_RUNTIME__ !== 'undefined' && __MMH_RUNTIME__ === 'extension';
+    const pendingRpc = new Map();
+    const visibilityHandlers = new Set();
+    let panelHidden = false;
+    let rpcSeq = 0;
+    let bridgeListenerAttached = false;
+
+    function targetOrigin() {
+      try {
+        if (typeof location !== 'undefined' && location.origin && location.origin !== 'null') {
+          return location.origin;
+        }
+      } catch (_) {}
+      return '*';
+    }
+
+    function nextReqId() {
+      rpcSeq += 1;
+      return `mmh_${Date.now().toString(36)}_${rpcSeq}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+
+    function ensureBridgeListener() {
+      if (bridgeListenerAttached || !isExtRuntime) return;
+      if (typeof pageWin === 'undefined' || typeof pageWin.addEventListener !== 'function') return;
+      bridgeListenerAttached = true;
+      pageWin.addEventListener('message', (event) => {
+        if (!event || event.source !== pageWin) return;
+        const msg = event.data;
+        if (!msg || typeof msg !== 'object' || msg.__proto_id !== BRIDGE_PROTO) return;
+        if (msg.dir === 'iso->main' && msg.reqId && pendingRpc.has(msg.reqId)) {
+          const entry = pendingRpc.get(msg.reqId);
+          pendingRpc.delete(msg.reqId);
+          if (entry.timer && typeof clearTimeout === 'function') clearTimeout(entry.timer);
+          entry.resolve(msg.response || { ok: false, status: 0, text: '' });
+          return;
+        }
+        if (msg.dir === 'iso->main' && msg.event === 'panel:visibility') {
+          panelHidden = !!msg.hidden;
+          for (const fn of visibilityHandlers) {
+            try { fn(panelHidden); } catch (_) {}
+          }
+        }
+      });
+    }
+
+    function sendBridgeRpc(action, payload, timeoutMs = 4500) {
+      ensureBridgeListener();
+      return new Promise((resolve) => {
+        if (typeof pageWin === 'undefined' || typeof pageWin.postMessage !== 'function') {
+          resolve({ ok: false, status: 0, text: '' });
+          return;
+        }
+        const reqId = nextReqId();
+        const timer = typeof setTimeout === 'function'
+          ? setTimeout(() => {
+              if (pendingRpc.has(reqId)) {
+                pendingRpc.delete(reqId);
+                resolve({ ok: false, status: 0, text: '', timeout: true });
+              }
+            }, timeoutMs)
+          : null;
+        pendingRpc.set(reqId, { resolve, timer });
+        try {
+          pageWin.postMessage(
+            { __proto_id: BRIDGE_PROTO, dir: 'main->iso', reqId, action, payload },
+            targetOrigin()
+          );
+        } catch (_) {
+          pendingRpc.delete(reqId);
+          if (timer && typeof clearTimeout === 'function') clearTimeout(timer);
+          resolve({ ok: false, status: 0, text: '' });
+        }
+      });
+    }
+
+    if (isExtRuntime) {
+      ensureBridgeListener();
+      sendBridgeRpc(
+        'panel:get-visibility',
+        { platform: typeof __MMH_PLATFORM__ !== 'undefined' ? __MMH_PLATFORM__ : '' },
+        1500
+      )
+        .then((res) => {
+          if (res && res.ok && typeof res.hidden === 'boolean') {
+            panelHidden = res.hidden;
+            for (const fn of visibilityHandlers) {
+              try { fn(panelHidden); } catch (_) {}
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
+    function gmRequest(opts) {
+      return new Promise((resolve) => {
+        if (typeof GM_xmlhttpRequest !== 'function') {
+          resolve(null);
+          return;
+        }
+        GM_xmlhttpRequest({
+          method: opts.method || 'GET',
+          url: opts.url,
+          headers: opts.headers,
+          data: opts.data,
+          timeout: opts.timeout || 4000,
+          onload: (r) =>
+            resolve({
+              ok: r.status >= 200 && r.status < 300,
+              status: r.status,
+              text: r.responseText || '',
+            }),
+          onerror: () => resolve({ ok: false, status: 0, text: '' }),
+          ontimeout: () => resolve({ ok: false, status: 0, text: '', timeout: true }),
+        });
+      });
+    }
+
+    return {
+      runtime: isExtRuntime ? 'extension' : 'userscript',
+
+      isPanelHidden() {
+        return panelHidden;
+      },
+
+      onPanelVisibility(fn) {
+        if (typeof fn === 'function') {
+          visibilityHandlers.add(fn);
+          if (panelHidden) {
+            try { fn(true); } catch (_) {}
+          }
+        }
+      },
+
+      async fetchKnownIds(platform, username, hubKnownIdsUrl) {
+        if (!username) return null;
+        if (isExtRuntime) {
+          const res = await sendBridgeRpc('hub:known-ids', { platform, username }, 2000);
+          if (res && res.ok && res.text) {
+            try { return JSON.parse(res.text); } catch (_) {}
+          }
+          return null;
+        }
+        if (typeof GM_xmlhttpRequest === 'function') {
+          const url = `${hubKnownIdsUrl}?platform=${encodeURIComponent(platform)}&username=${encodeURIComponent(username)}`;
+          const res = await gmRequest({ method: 'GET', url, timeout: 1500 });
+          if (res && res.ok && res.text) {
+            try { return JSON.parse(res.text); } catch (_) {}
+          }
+        }
+        return null;
+      },
+
+      async postManifest(payload, hubApiUrl, fallbackFetch) {
+        if (isExtRuntime) {
+          const res = await sendBridgeRpc('hub:post-manifest', { payload }, 5000);
+          return res || { ok: false, status: 0, text: '' };
+        }
+        if (typeof GM_xmlhttpRequest === 'function') {
+          const res = await gmRequest({
+            method: 'POST',
+            url: hubApiUrl,
+            headers: { 'Content-Type': 'application/json' },
+            data: JSON.stringify(payload),
+            timeout: 4000,
+          });
+          return res || { ok: false, status: 0, text: '' };
+        }
+        if (typeof fallbackFetch === 'function') {
+          try {
+            const r = await fallbackFetch.call(pageWin, hubApiUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            const text = r.ok ? await r.text() : '';
+            return { ok: !!r.ok, status: r.status || 0, text };
+          } catch (_) {}
+        }
+        return { ok: false, status: 0, text: '' };
+      },
+
+      async fetchCrossOriginText(url, fallbackFetch) {
+        if (isExtRuntime) {
+          const res = await sendBridgeRpc('x:fetch-bundle', { url }, 8500);
+          return res && res.ok ? res.text || '' : '';
+        }
+        if (typeof GM_xmlhttpRequest === 'function') {
+          const res = await gmRequest({ method: 'GET', url, timeout: 8000 });
+          return res && res.ok ? res.text || '' : '';
+        }
+        if (typeof fallbackFetch === 'function') {
+          try {
+            const r = await fallbackFetch.call(pageWin, url);
+            return r && r.ok ? await r.text() : '';
+          } catch (_) {}
+        }
+        return '';
+      },
+
+      openHub(hubUrl, windowName) {
+        if (isExtRuntime) {
+          sendBridgeRpc('hub:open', { url: hubUrl }, 2500).catch(() => {});
+          return;
+        }
+        if (typeof window !== 'undefined' && typeof window.open === 'function') {
+          window.open(hubUrl, windowName || 'media_archiver_hub');
+        }
+      },
+    };
+  })();
   const HUB_API_URL = 'http://127.0.0.1:18765/api/manifest';
   const HUB_KNOWN_IDS_URL = 'http://127.0.0.1:18765/api/known-ids';
   const PAGE_DELAY_MIN = 450;
@@ -98,6 +323,8 @@
       moreOpen: '▾ 收起更多选项',
       debugLine: (uid, name, tagsCnt, maskedCnt) =>
         `UID:${uid || '-'} | 画师:${name || '-'} | 收藏标签:${tagsCnt} | 已删/未公开:${maskedCnt}`,
+      maskedGapNote: (n) =>
+        `ℹ 含 ${n} 件已删或作者设为非公开的作品：Pixiv 已屏蔽原图，已自动归入总控台「已删/未公开」并生成外部寻迹链接（其余公开作品均已完整获取）。`,
     },
     en: {
       toggleLangTitle: 'Switch to Chinese (切换中文)',
@@ -166,6 +393,8 @@
       moreOpen: '▾ Hide more options',
       debugLine: (uid, name, tagsCnt, maskedCnt) =>
         `UID:${uid || '-'} | User:${name || '-'} | BmTags:${tagsCnt} | Masked:${maskedCnt}`,
+      maskedGapNote: (n) =>
+        `ℹ Includes ${n} deleted or private work(s): Pixiv hides their original media; they are isolated under "Deleted/Private" in the Hub with external trace links.`,
     },
   };
 
@@ -380,7 +609,9 @@
     const bmId = bmData?.id ? String(bmData.id) : '';
     const isPriv = Boolean(bmData?.private || meta.rest === 'hide');
     const bmTags = Array.isArray(meta.bookmarkTags) ? meta.bookmarkTags.filter(Boolean) : [];
-    const workTags = Array.isArray(raw.tags) ? raw.tags.map((x) => String(x)).filter(Boolean) : [];
+    const workTags = Array.isArray(raw.tags)
+      ? raw.tags.map((x) => (typeof x === 'string' ? x : String(x?.tag || x?.name || ''))).filter(Boolean)
+      : [];
     const thumbUrl = String(raw.url || '').trim();
     const pageCount = Math.max(1, parseInt(raw.pageCount || 1, 10) || 1);
     const createdTs = parseIsoTs(raw.createDate);
@@ -747,31 +978,12 @@
   }
 
   function fetchHubKnownIds(username) {
-    return new Promise((resolve) => {
-      if (!username || typeof GM_xmlhttpRequest !== 'function') {
-        resolve(new Set());
-        return;
+    if (!username) return Promise.resolve(new Set());
+    return mmhTransport.fetchKnownIds('pixiv', username, HUB_KNOWN_IDS_URL).then((data) => {
+      if (data?.ok && Array.isArray(data.ids)) {
+        return new Set(data.ids.map((x) => String(x)));
       }
-      const url = `${HUB_KNOWN_IDS_URL}?platform=pixiv&username=${encodeURIComponent(username)}`;
-      GM_xmlhttpRequest({
-        method: 'GET',
-        url,
-        timeout: 1500,
-        onload: (r) => {
-          try {
-            if (r.status >= 200 && r.status < 300) {
-              const data = JSON.parse(r.responseText);
-              if (data?.ok && Array.isArray(data.ids)) {
-                resolve(new Set(data.ids.map((x) => String(x))));
-                return;
-              }
-            }
-          } catch (_) {}
-          resolve(new Set());
-        },
-        onerror: () => resolve(new Set()),
-        ontimeout: () => resolve(new Set()),
-      });
+      return new Set();
     });
   }
 
@@ -1378,7 +1590,7 @@
         if (res.ok && res.hub_url) {
           setStatus(t.sentHub(postsArr.length), 'success', mode);
           updateUI();
-          window.open(res.hub_url, 'media_archiver_hub');
+          mmhTransport.openHub(res.hub_url, 'media_archiver_hub');
           return;
         }
       } catch (_) {}
@@ -1390,27 +1602,10 @@
       updateUI();
     };
 
-    if (typeof GM_xmlhttpRequest === 'function') {
-      GM_xmlhttpRequest({
-        method: 'POST',
-        url: HUB_API_URL,
-        headers: { 'Content-Type': 'application/json' },
-        data: JSON.stringify(payload),
-        timeout: 4000,
-        onload: (r) => (r.status >= 200 && r.status < 300 ? onSuccess(r.responseText) : onError()),
-        onerror: onError,
-        ontimeout: onError,
-      });
-    } else if (typeof origFetch === 'function') {
-      origFetch
-        .call(pageWin, HUB_API_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        })
-        .then((r) => (r.ok ? r.text().then(onSuccess) : onError()))
-        .catch(onError);
-    }
+    mmhTransport.postManifest(payload, HUB_API_URL, origFetch).then((r) => {
+      if (r && r.ok) onSuccess(r.text);
+      else onError();
+    });
   }
 
   function importManifestFile(file) {
@@ -1492,6 +1687,7 @@
 
   let artistStatsEl = null;
   let bmStatsEl = null;
+  let bmGapNoteEl = null;
   let tagSelectEl = null;
   let artistRunBtn = null;
   let artistHubBtn = null;
@@ -1558,6 +1754,10 @@
     if (uiBox || typeof document === 'undefined' || !document.body) return;
     chkRefs = [];
     uiBox = document.createElement('div');
+    if (mmhTransport.isPanelHidden()) uiBox.style.display = 'none';
+    mmhTransport.onPanelVisibility((hidden) => {
+      if (uiBox) uiBox.style.display = hidden ? 'none' : '';
+    });
     uiBox.id = 'pixiv-archiver-panel';
     uiBox.style.cssText = [
       'position:fixed',
@@ -1722,8 +1922,11 @@
     bmHubBtn = document.createElement('button');
     bmHubBtn.style.cssText = 'flex:1.15;padding:7px 10px;border:none;border-radius:8px;background:#7c3aed;color:#fff;cursor:pointer;font-weight:600;font-size:12px;';
     bmHubBtn.onclick = () => sendToHub('bookmarks');
+    bmGapNoteEl = document.createElement('div');
+    bmGapNoteEl.style.cssText = 'display:none;font-size:10.5px;color:#cbd5e1;line-height:1.4;padding:5px 7px;border-radius:6px;background:rgba(148,163,184,0.12);border:1px solid rgba(148,163,184,0.28);';
+
     btnRowB.append(bmRunBtn, bmHubBtn);
-    cardBm.append(bmStatsEl, bmRow1, bmRow2, btnRowB);
+    cardBm.append(bmStatsEl, bmRow1, bmRow2, btnRowB, bmGapNoteEl);
 
     cardTrack.append(cardArtist, cardBm);
     viewport.appendChild(cardTrack);
@@ -1894,6 +2097,14 @@
     importBtn.textContent = t.btnImport;
     clearBtn.textContent = t.btnClear;
     debugEl.textContent = t.debugLine(state.userId, state.userName, allTags.size, bCounts.masked);
+    if (bmGapNoteEl) {
+      if (bCounts.masked > 0) {
+        bmGapNoteEl.textContent = t.maskedGapNote(bCounts.masked);
+        bmGapNoteEl.style.display = 'block';
+      } else {
+        bmGapNoteEl.style.display = 'none';
+      }
+    }
 
     const remSec = getRemainingCooldownSec();
     if (!state.running && remSec > 0) {

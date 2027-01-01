@@ -1,0 +1,61 @@
+name: CI — Build & Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify-core-and-extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ffmpeg for Ugoira E2E tests
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Verify single-source userscripts have zero drift
+        run: node scripts/build.mjs --check
+
+      - name: Build MV3 extensions & release archives
+        run: |
+          node scripts/build.mjs
+          python scripts/package_release.py
+
+      - name: Run full automated test suite
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+  check-desktop-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux WebView2/GTK dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Create placeholder sidecar for cargo check
+        run: |
+          mkdir -p desktop/src-tauri/binaries
+          TRIPLE=$(rustc -vV | awk '/host:/ {print $2}')
+          touch "desktop/src-tauri/binaries/media-manifest-hub-sidecar-${TRIPLE}"
+          chmod +x "desktop/src-tauri/binaries/media-manifest-hub-sidecar-${TRIPLE}"
+
+      - name: Cargo check Tauri desktop shell
+        working-directory: desktop/src-tauri
+        run: cargo check

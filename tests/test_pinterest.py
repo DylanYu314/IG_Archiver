@@ -784,5 +784,233 @@ class TestPinterestServeE2E(unittest.TestCase):
             shutil.rmtree(empty_dir, ignore_errors=True)
 
 
+class TestPinterestBoardSections(unittest.TestCase):
+    def setUp(self):
+        self.tmp_dir = Path(tempfile.mkdtemp(prefix="pin_sec_test_"))
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), MockPinMediaHandler)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def test_board_sections_hierarchy_and_stale_runaway_stop(self):
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("Node.js not installed")
+
+        js_path = (REPO_ROOT / "userscript" / "pinterest-archiver.user.js").as_posix()
+        harness = f"""
+const fs = require('fs');
+const vm = require('vm');
+let exposed = null;
+const fetchCalls = [];
+let b20Page = 0;
+
+function makeJsonResp(obj) {{
+  return {{
+    ok: true,
+    status: 200,
+    headers: {{ get: () => null }},
+    text: async () => JSON.stringify({{ resource_response: obj }}),
+  }};
+}}
+
+const loc = {{ href: 'https://uk.pinterest.com/nguyetminh0310/_saved/', pathname: '/nguyetminh0310/_saved/', origin: 'https://uk.pinterest.com' }};
+const noopEl = () => ({{
+  style: {{}},
+  classList: {{ add: () => {{}}, remove: () => {{}}, contains: () => false }},
+  addEventListener: () => {{}},
+  append: () => {{}},
+  appendChild: () => {{}},
+  insertBefore: () => {{}},
+  remove: () => {{}},
+  setAttribute: () => {{}},
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  textContent: '',
+  innerText: '',
+  checked: false,
+}});
+const ctx = {{
+  console, URL, URLSearchParams, setTimeout, clearTimeout, setInterval: () => 0,
+  location: loc,
+  document: {{ body: noopEl(), head: noopEl(), createElement: noopEl, createTextNode: () => ({{}}), getElementById: () => null, addEventListener: () => {{}}, documentElement: noopEl() }},
+  localStorage: {{ getItem: () => null, setItem: () => {{}}, removeItem: () => {{}} }},
+  GM_xmlhttpRequest: () => {{}},
+  __PIN_ARCHIVER_EXPOSE__: (api) => {{ exposed = api; }},
+  fetch: async (url) => {{
+    const u = String(url);
+    fetchCalls.push(u);
+    if (u.includes('/resource/BoardsResource/')) {{
+      return makeJsonResp({{
+        bookmark: '-end-',
+        data: [
+          {{ id: 'b10', name: 'Chibi', url: '/nguyetminh0310/chibi/', owner: {{ username: 'nguyetminh0310', id: 'u1' }}, pin_count: 4, section_count: 2 }},
+          {{ id: 'b20', name: 'Misc', url: '/nguyetminh0310/misc/', owner: {{ username: 'nguyetminh0310', id: 'u1' }}, pin_count: 1, section_count: 0 }},
+        ],
+      }});
+    }}
+    if (u.includes('/resource/BoardSectionsResource/')) {{
+      return makeJsonResp({{
+        bookmark: '-end-',
+        data: [
+          {{ id: 's1', title: 'Warm Up', slug: 'warm-up', url: '/nguyetminh0310/chibi/warm-up/', pin_count: 2 }},
+          {{ id: 's2', title: 'Dynamic Poses', slug: 'dynamic-poses', url: '/nguyetminh0310/chibi/dynamic-poses/', pin_count: 1 }},
+        ],
+      }});
+    }}
+    if (u.includes('/resource/BoardSectionPinsResource/')) {{
+      const parsedU = new URL(u);
+      const dataObj = JSON.parse(parsedU.searchParams.get('data') || '{{}}');
+      const secId = dataObj.options?.section_id;
+      if (secId === 's1') {{
+        return makeJsonResp({{
+          bookmark: '-end-',
+          data: [
+            {{ id: '900001', title: 'S1 Pin 1', board: {{ id: 'b10', name: 'Chibi' }}, images: {{ orig: {{ url: 'https://i.pinimg.com/originals/s1_1.jpg' }} }} }},
+            {{ id: '900002', title: 'S1 Pin 2', board: {{ id: 'b10', name: 'Chibi' }}, images: {{ orig: {{ url: 'https://i.pinimg.com/originals/s1_2.jpg' }} }} }},
+            {{ id: '999999', title: 'More Ideas Foreign', is_recommendation: true, board: {{ id: 'other_board', name: 'Other' }}, images: {{ orig: {{ url: 'https://i.pinimg.com/originals/ad9.jpg' }} }} }},
+          ],
+        }});
+      }}
+      if (secId === 's2') {{
+        return makeJsonResp({{
+          bookmark: '-end-',
+          data: [
+            {{ id: '900003', title: 'S2 Pin 1', board: {{ id: 'b10', name: 'Chibi' }}, images: {{ orig: {{ url: 'https://i.pinimg.com/originals/s2_1.jpg' }} }} }},
+          ],
+        }});
+      }}
+    }}
+    if (u.includes('/resource/BoardFeedResource/')) {{
+      const parsedU = new URL(u);
+      const dataObj = JSON.parse(parsedU.searchParams.get('data') || '{{}}');
+      const bid = dataObj.options?.board_id;
+      if (bid === 'b10') {{
+        if (dataObj.options?.filter_section_pins !== true) {{
+          throw new Error('Expected filter_section_pins=true when board has sections');
+        }}
+        return makeJsonResp({{
+          bookmark: '-end-',
+          data: [
+            {{ id: '900000', title: 'Root Chibi Pin', board: {{ id: 'b10', name: 'Chibi' }}, images: {{ orig: {{ url: 'https://i.pinimg.com/originals/root.jpg' }} }} }},
+            // Overlapping pin also in section s1 — section bucket must win in getProfileItemsForSend()
+            {{ id: '900001', title: 'S1 Pin 1 Dup In Root', board: {{ id: 'b10', name: 'Chibi' }}, images: {{ orig: {{ url: 'https://i.pinimg.com/originals/s1_1.jpg' }} }} }},
+          ],
+        }});
+      }}
+      if (bid === 'b20') {{
+        b20Page++;
+        if (b20Page === 1) {{
+          return makeJsonResp({{
+            bookmark: 'ENDLESS_1',
+            data: [{{ id: '910000', title: 'Misc Pin 1', board: {{ id: 'b20', name: 'Misc' }}, images: {{ orig: {{ url: 'https://i.pinimg.com/originals/m1.jpg' }} }} }}],
+          }});
+        }}
+        // Endless loop of foreign pins with unique bookmarks: stale guard must terminate!
+        return makeJsonResp({{
+          bookmark: 'ENDLESS_' + b20Page,
+          data: [{{ id: '888000' + b20Page, title: 'Foreign Rec', board: {{ id: '99999', name: 'Suggested' }}, images: {{ orig: {{ url: 'https://i.pinimg.com/originals/f.jpg' }} }} }}],
+        }});
+      }}
+    }}
+    return makeJsonResp({{ bookmark: '-end-', data: [] }});
+  }},
+}};
+ctx.globalThis = ctx;
+ctx.window = ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync({json.dumps(js_path)}, 'utf8'), ctx);
+
+(async () => {{
+  exposed.state.optUnorganized = false;
+  exposed.state.optCreated = false;
+  exposed.state.optAllBoards = true;
+  await exposed.startProfileFetch();
+
+  const items = exposed.getProfileItemsForSend();
+  const ids = Array.from(items.keys()).sort();
+  if (JSON.stringify(ids) !== JSON.stringify(['900000', '900001', '900002', '900003', '910000'])) {{
+    throw new Error('Unexpected fetched ids (foreign/dups leaked or missing): ' + JSON.stringify(ids));
+  }}
+  const s1Pin = items.get('900001');
+  if (JSON.stringify(s1Pin.board_path) !== JSON.stringify(['Chibi', 'Warm Up']) || s1Pin.section_name !== 'Warm Up') {{
+    throw new Error('Section hierarchy should win on overlapping pin: ' + JSON.stringify(s1Pin));
+  }}
+  if (items.get('900003').board_path.join('/') !== 'Chibi/Dynamic Poses') {{
+    throw new Error('Wrong board_path for s2 pin: ' + JSON.stringify(items.get('900003').board_path));
+  }}
+  // Expected: page 1 has 1 valid pin (hit expectedCount=1 & uniqueOnPage===0 on page 2 stops right away, or max 4 pages)
+  if (b20Page > 5) {{
+    throw new Error('Runaway pagination did not stop early! b20Page=' + b20Page);
+  }}
+  console.log('SECTION_OK:' + ids.length + ':b20Pages=' + b20Page);
+}})().catch((e) => {{ console.error(e); process.exit(1); }});
+"""
+        res = subprocess.run([node_bin, "-e", harness], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(res.returncode, 0, f"stderr:\n{res.stderr}\nstdout:\n{res.stdout}")
+        self.assertIn("SECTION_OK:5:", res.stdout)
+
+    def test_python_downloader_creates_nested_board_section_folders(self):
+        base = f"http://127.0.0.1:{self.port}"
+        manifest = {
+            "schema_version": 3,
+            "platform": "pinterest",
+            "username": "nested_user",
+            "posts": [
+                {
+                    "shortcode": "5001",
+                    "id": "5001",
+                    "taken_at": 1735513600,
+                    "board_name": "Chibi",
+                    "section_name": "Warm Up",
+                    "board_path": ["Chibi", "Warm Up"],
+                    "selected": True,
+                    "media": [{"type": "image", "url": f"{base}/originals/poster1.jpg", "selected": True}],
+                },
+                {
+                    "shortcode": "5002",
+                    "id": "5002",
+                    "taken_at": 1735513601,
+                    "board_name": "UI / UX Kits",
+                    "selected": True,
+                    "media": [{"type": "image", "url": f"{base}/originals/unsorted.jpg", "selected": True}],
+                },
+            ],
+        }
+        mp = self.tmp_dir / "nested_manifest.json"
+        mp.write_text(json.dumps(manifest), encoding="utf-8")
+        out_dir = self.tmp_dir / "Pinterest" / "nested_user"
+
+        r = subprocess.run(
+            [
+                sys.executable,
+                str(DOWNLOADER_DIR / "pinterest_download.py"),
+                str(mp),
+                "--out-dir",
+                str(out_dir),
+                "--split-folders",
+                "--save-metadata",
+                "--lang",
+                "en",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = parse_hub_summary(r.stdout)
+        self.assertEqual(s["downloaded"], 2)
+        self.assertEqual(len(list((out_dir / "Chibi" / "Warm Up").glob("*.jpg"))), 1)
+        self.assertEqual(len(list((out_dir / "UI _ UX Kits").glob("*.jpg"))), 1)
+        md_txt = (out_dir / "pins.md").read_text(encoding="utf-8")
+        self.assertIn("Chibi / Warm Up", md_txt)
+        self.assertIn("./Chibi/Warm%20Up/", md_txt)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

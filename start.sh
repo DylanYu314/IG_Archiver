@@ -8,7 +8,7 @@ MISSING_YTDLP=0
 MISSING_FFMPEG=0
 
 echo "=================================================="
-echo "  Media Manifest Archiver - Environment Check (v3.4)"
+echo "  Media Manifest Hub - Environment Check (v3.5)"
 echo "=================================================="
 echo
 
@@ -51,7 +51,7 @@ if [ "$MISSING_PY" -eq 1 ] || [ "$MISSING_YTDLP" -eq 1 ] || [ "$MISSING_FFMPEG" 
 fi
 
 echo "=================================================="
-echo "  [1] Start Local Control Hub (Recommended - v3.4)"
+echo "  [1] Start Local Control Hub (Recommended - v3.5)"
 echo "  [2] Open Offline Picker (picker/index.html)"
 echo "  [0] Exit"
 echo "=================================================="

@@ -1,8 +1,8 @@
 <div align="center">
 
-# 📦 Media Manifest Archiver
+# 📦 Media Manifest Hub
 
-**Local-first social media archiving for Instagram, X / Twitter, Pinterest & Pixiv: capture in your real browser → pick visually in a local Control Hub → archive in full quality.**
+**Local-first social media archiving for Instagram, X / Twitter, Pinterest & Pixiv: capture in your real browser (MV3 Extension or Tampermonkey) → pick visually in a local Control Hub / Tauri Desktop App → archive in full quality.**
 
 ![Bilingual](https://img.shields.io/badge/UI-EN%20%7C%20中文-blue?style=flat-square)
 ![Local First](https://img.shields.io/badge/Privacy-100%25%20Local-success?style=flat-square)
@@ -40,7 +40,9 @@ Instead of sending links or cookies to a third-party website (or logging into an
 | **`userscript/x-archiver.user.js`** | X / Twitter Profile (`Posts/Replies/Reposts/Articles/Media`) & `History` (`Bookmarks`/`Likes`) + opt-in incremental mode (`v1.4.0`) | Desktop browser + Tampermonkey |
 | **`userscript/pinterest-archiver.user.js`** | Pinterest `Current Board` (strictly isolated per board) & `Profile` (`Unorganized/All Pins`, `All Boards`, `Created`) + opt-in incremental mode (`v1.2.0`) | Desktop browser + Tampermonkey |
 | **`userscript/pixiv-archiver.user.js`** | Pixiv `Artist Works` & `Bookmarks` (`Illust / Manga / Ugoira / Novel / Collections`, Public & Private, Bookmark Tags, Deleted/Masked tracking, Incremental mode) (`v1.0.0`) | Desktop browser + Tampermonkey |
-| **`downloader/serve.py`** | Local-only (`127.0.0.1:18765`) multi-platform Hub server (`v3.4`, stdlib only, disk-ID scanner & Pixiv Referer preview proxy) | Python 3.10+ |
+| **`downloader/serve.py`** | Local-only (`127.0.0.1:18765`) multi-platform Hub server (`v3.5`, stdlib only, `--data-dir`, managed `yt-dlp`/`ffmpeg` installer, disk-ID scanner & Pixiv Referer proxy) | Python 3.10+ |
+| **`src/extension/` + `scripts/build.mjs`** | Single-source MV3 browser extension builder (Chromium & Firefox) + standalone userscript generator (`dist/extension-{chromium,firefox}/`) | Node.js 20+ (build only, 0 npm deps) |
+| **`desktop/` + `downloader/hub_sidecar.py`** | Tauri v2 desktop wrapper (system tray, single-instance, custom archive folder, instant extension focus) + PyInstaller sidecar builder | Rust + Tauri v2 (or GitHub Releases) |
 | **`picker/index.html`** | Multi-platform Control Hub UI (also works offline via file drag-and-drop) | Any modern browser |
 | **`downloader/ig_download.py`** | Instagram concurrent CDN + `yt-dlp`/`ffmpeg` engine + `captions.md` (`downloader/IG/<user>/`) | Python 3.10+ (`yt-dlp` & `ffmpeg` for 1080p HD) |
 | **`downloader/x_download.py`** | X / Twitter multi-res media + `timeline.md` + Grid/Timeline offline `timeline.html` + X Articles reader (`downloader/X/<user>/`) | Python 3.10+ (optional `yt-dlp` for livestreams) |
@@ -51,7 +53,30 @@ Instead of sending links or cookies to a third-party website (or logging into an
 
 ## 🛠️ One-Time Setup
 
-### Step 1: Install Tampermonkey
+### Three Ways to Use Media Manifest Hub
+
+| Mode | Best For | Requirements | Highlights |
+| :--- | :--- | :--- | :--- |
+| **1. Pure MV3 Browser Extension** *(Standalone Ready — see [docs/M4_PLAN.md](docs/M4_PLAN.md))* | **Everyday users** | Browser extension only (zero `start.bat`, zero Python, zero desktop app) | Built-in Picker, native browser multi-folder downloads, Pixiv zero-proxy preview/originals, pure-JS Markdown/HTML exports; auto-upgrades when Desktop App is detected |
+| **2. Tauri Desktop App + MV3 Extension** | **Power users** | One-click OS installer (`desktop/` / GitHub Releases) | Zero terminal window, system-tray background downloads, in-app `yt-dlp` (1080p Reels/live) & `ffmpeg` (Pixiv Ugoira→MP4), custom archive folder |
+| **3. `start.bat` / `start.sh` + Tampermonkey** | **Developers** | Python 3.10+ & Tampermonkey | Original local workflow preserved 100% with full CLI & live terminal logs |
+
+### Option A (M4): MV3 Browser Extension (Zero Tampermonkey)
+
+Build locally with zero npm dependencies (or download the pre-built `.zip` / `.xpi` from GitHub Releases):
+
+```bash
+node scripts/build.mjs
+python scripts/package_release.py
+```
+
+- **Chrome / Edge / Brave:** Open `chrome://extensions` (or `edge://extensions`) → enable **Developer mode** → **Load unpacked** → select `dist/extension-chromium/`.
+- **Firefox (128+):** Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** → select `dist/extension-firefox/manifest.json` (or install the signed `.xpi` from AMO).
+- See [docs/BUILD.md](docs/BUILD.md), [docs/PRIVACY.md](docs/PRIVACY.md), and [docs/STORE_SUBMISSION.md](docs/STORE_SUBMISSION.md) for reproducible builds & store compliance.
+
+### Option B: Tampermonkey Userscripts (Always Supported)
+
+#### Step 1: Install Tampermonkey
 
 1. Install **Tampermonkey** for Chrome, Brave, Edge, or Firefox.
 2. **Important for Chrome / Brave / Edge:**

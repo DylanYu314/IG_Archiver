@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Instagram Profile Manifest Archiver
 // @namespace    local.ig.archiver
-// @version      2.13.0
+// @version      2.13.1
 // @description  Two-card UI (Profile / Personal Saves) + direct Saved Collection API + IndexedDB + 429 protection + Local Control Hub bridge + bilingual EN/ZH (schema v2)
 // @match        https://www.instagram.com/*
 // @downloadURL  https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js
@@ -16,6 +16,231 @@
 (function () {
   'use strict';
   const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  const __MMH_RUNTIME__ = 'userscript';
+  const __MMH_PLATFORM__ = 'instagram';
+  if (
+    typeof document !== 'undefined' &&
+    typeof globalThis.__IG_ARCHIVER_EXPOSE__ !== 'function' &&
+    pageWin.__MMH_LOADED_INSTAGRAM__
+  ) {
+    return;
+  }
+  if (typeof document !== 'undefined' && typeof globalThis.__IG_ARCHIVER_EXPOSE__ !== 'function') {
+    pageWin.__MMH_LOADED_INSTAGRAM__ = __MMH_RUNTIME__;
+  }
+  // ---- Unified Transport Bridge (Userscript GM_* / MV3 Extension / Fallback) ----
+  const mmhTransport = (() => {
+    const BRIDGE_PROTO = 'mmh-mv3-bridge-v1';
+    const isExtRuntime = typeof __MMH_RUNTIME__ !== 'undefined' && __MMH_RUNTIME__ === 'extension';
+    const pendingRpc = new Map();
+    const visibilityHandlers = new Set();
+    let panelHidden = false;
+    let rpcSeq = 0;
+    let bridgeListenerAttached = false;
+
+    function targetOrigin() {
+      try {
+        if (typeof location !== 'undefined' && location.origin && location.origin !== 'null') {
+          return location.origin;
+        }
+      } catch (_) {}
+      return '*';
+    }
+
+    function nextReqId() {
+      rpcSeq += 1;
+      return `mmh_${Date.now().toString(36)}_${rpcSeq}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+
+    function ensureBridgeListener() {
+      if (bridgeListenerAttached || !isExtRuntime) return;
+      if (typeof pageWin === 'undefined' || typeof pageWin.addEventListener !== 'function') return;
+      bridgeListenerAttached = true;
+      pageWin.addEventListener('message', (event) => {
+        if (!event || event.source !== pageWin) return;
+        const msg = event.data;
+        if (!msg || typeof msg !== 'object' || msg.__proto_id !== BRIDGE_PROTO) return;
+        if (msg.dir === 'iso->main' && msg.reqId && pendingRpc.has(msg.reqId)) {
+          const entry = pendingRpc.get(msg.reqId);
+          pendingRpc.delete(msg.reqId);
+          if (entry.timer && typeof clearTimeout === 'function') clearTimeout(entry.timer);
+          entry.resolve(msg.response || { ok: false, status: 0, text: '' });
+          return;
+        }
+        if (msg.dir === 'iso->main' && msg.event === 'panel:visibility') {
+          panelHidden = !!msg.hidden;
+          for (const fn of visibilityHandlers) {
+            try { fn(panelHidden); } catch (_) {}
+          }
+        }
+      });
+    }
+
+    function sendBridgeRpc(action, payload, timeoutMs = 4500) {
+      ensureBridgeListener();
+      return new Promise((resolve) => {
+        if (typeof pageWin === 'undefined' || typeof pageWin.postMessage !== 'function') {
+          resolve({ ok: false, status: 0, text: '' });
+          return;
+        }
+        const reqId = nextReqId();
+        const timer = typeof setTimeout === 'function'
+          ? setTimeout(() => {
+              if (pendingRpc.has(reqId)) {
+                pendingRpc.delete(reqId);
+                resolve({ ok: false, status: 0, text: '', timeout: true });
+              }
+            }, timeoutMs)
+          : null;
+        pendingRpc.set(reqId, { resolve, timer });
+        try {
+          pageWin.postMessage(
+            { __proto_id: BRIDGE_PROTO, dir: 'main->iso', reqId, action, payload },
+            targetOrigin()
+          );
+        } catch (_) {
+          pendingRpc.delete(reqId);
+          if (timer && typeof clearTimeout === 'function') clearTimeout(timer);
+          resolve({ ok: false, status: 0, text: '' });
+        }
+      });
+    }
+
+    if (isExtRuntime) {
+      ensureBridgeListener();
+      sendBridgeRpc(
+        'panel:get-visibility',
+        { platform: typeof __MMH_PLATFORM__ !== 'undefined' ? __MMH_PLATFORM__ : '' },
+        1500
+      )
+        .then((res) => {
+          if (res && res.ok && typeof res.hidden === 'boolean') {
+            panelHidden = res.hidden;
+            for (const fn of visibilityHandlers) {
+              try { fn(panelHidden); } catch (_) {}
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
+    function gmRequest(opts) {
+      return new Promise((resolve) => {
+        if (typeof GM_xmlhttpRequest !== 'function') {
+          resolve(null);
+          return;
+        }
+        GM_xmlhttpRequest({
+          method: opts.method || 'GET',
+          url: opts.url,
+          headers: opts.headers,
+          data: opts.data,
+          timeout: opts.timeout || 4000,
+          onload: (r) =>
+            resolve({
+              ok: r.status >= 200 && r.status < 300,
+              status: r.status,
+              text: r.responseText || '',
+            }),
+          onerror: () => resolve({ ok: false, status: 0, text: '' }),
+          ontimeout: () => resolve({ ok: false, status: 0, text: '', timeout: true }),
+        });
+      });
+    }
+
+    return {
+      runtime: isExtRuntime ? 'extension' : 'userscript',
+
+      isPanelHidden() {
+        return panelHidden;
+      },
+
+      onPanelVisibility(fn) {
+        if (typeof fn === 'function') {
+          visibilityHandlers.add(fn);
+          if (panelHidden) {
+            try { fn(true); } catch (_) {}
+          }
+        }
+      },
+
+      async fetchKnownIds(platform, username, hubKnownIdsUrl) {
+        if (!username) return null;
+        if (isExtRuntime) {
+          const res = await sendBridgeRpc('hub:known-ids', { platform, username }, 2000);
+          if (res && res.ok && res.text) {
+            try { return JSON.parse(res.text); } catch (_) {}
+          }
+          return null;
+        }
+        if (typeof GM_xmlhttpRequest === 'function') {
+          const url = `${hubKnownIdsUrl}?platform=${encodeURIComponent(platform)}&username=${encodeURIComponent(username)}`;
+          const res = await gmRequest({ method: 'GET', url, timeout: 1500 });
+          if (res && res.ok && res.text) {
+            try { return JSON.parse(res.text); } catch (_) {}
+          }
+        }
+        return null;
+      },
+
+      async postManifest(payload, hubApiUrl, fallbackFetch) {
+        if (isExtRuntime) {
+          const res = await sendBridgeRpc('hub:post-manifest', { payload }, 5000);
+          return res || { ok: false, status: 0, text: '' };
+        }
+        if (typeof GM_xmlhttpRequest === 'function') {
+          const res = await gmRequest({
+            method: 'POST',
+            url: hubApiUrl,
+            headers: { 'Content-Type': 'application/json' },
+            data: JSON.stringify(payload),
+            timeout: 4000,
+          });
+          return res || { ok: false, status: 0, text: '' };
+        }
+        if (typeof fallbackFetch === 'function') {
+          try {
+            const r = await fallbackFetch.call(pageWin, hubApiUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            const text = r.ok ? await r.text() : '';
+            return { ok: !!r.ok, status: r.status || 0, text };
+          } catch (_) {}
+        }
+        return { ok: false, status: 0, text: '' };
+      },
+
+      async fetchCrossOriginText(url, fallbackFetch) {
+        if (isExtRuntime) {
+          const res = await sendBridgeRpc('x:fetch-bundle', { url }, 8500);
+          return res && res.ok ? res.text || '' : '';
+        }
+        if (typeof GM_xmlhttpRequest === 'function') {
+          const res = await gmRequest({ method: 'GET', url, timeout: 8000 });
+          return res && res.ok ? res.text || '' : '';
+        }
+        if (typeof fallbackFetch === 'function') {
+          try {
+            const r = await fallbackFetch.call(pageWin, url);
+            return r && r.ok ? await r.text() : '';
+          } catch (_) {}
+        }
+        return '';
+      },
+
+      openHub(hubUrl, windowName) {
+        if (isExtRuntime) {
+          sendBridgeRpc('hub:open', { url: hubUrl }, 2500).catch(() => {});
+          return;
+        }
+        if (typeof window !== 'undefined' && typeof window.open === 'function') {
+          window.open(hubUrl, windowName || 'media_archiver_hub');
+        }
+      },
+    };
+  })();
   const HUB_API_URL = 'http://127.0.0.1:18765/api/manifest';
   const HUB_KNOWN_IDS_URL = 'http://127.0.0.1:18765/api/known-ids';
   const PAGE_DELAY_MIN = 550;
@@ -123,6 +348,12 @@
       savedNoCol: '请先点进一个具体收藏夹或「所有帖子」页面再抓取',
       gapTitle: (got, exp, diff) => `ℹ 已翻到最后一页：共 ${got} / 主页标示 ${exp}（差 ${diff} 帖，点此看说明）`,
       gapTitleOpen: (got, exp, diff) => `▾ 为什么抓到 ${got} 帖，比主页标示的 ${exp} 帖少 ${diff} 帖？`,
+      gapTitleMismatch: (got, postsCnt, exp, reelsCnt) =>
+        `ℹ 数量说明：合并 ${got} 帖（主网格 ${postsCnt}/${exp}，视频 ${reelsCnt}，点此看原因）`,
+      gapTitleMismatchOpen: (got, postsCnt, exp, reelsCnt) =>
+        `▾ 为什么主网格 ${postsCnt}/${exp}、但合并共 ${got} 帖（含视频 ${reelsCnt}）？`,
+      gapReasonReelsOverlap:
+        '• Reels 独立展示：创作者常把部分 Reel 移出主页 Posts 网格（仅在 Reels 页显示），因此「Posts 网格数」与「主页标示总数」以及「Posts + Reels 去重总数」常常不完全一致。',
       gapReasonReels: '• 尚未抓取 Reels：部分创作者会把 Reel 移出主页网格（只在 Reels 页展示），但主页总数仍会计入。建议勾选「视频」并切到 Reels 页补抓。',
       gapReasonIg: '• Instagram 官方计数偏差：主页数字常包含订阅者专属贴、试播 Reel、地区/音乐版权受限内容，或删帖/归档后未扣减的官方缓存计数。',
       gapReasonFooter: '• 已完整获取：当前已是 Instagram 返回的最后一页（在网页中手动滑到底也只能看到这么多）。',
@@ -218,6 +449,12 @@
       savedNoCol: 'Please open a specific collection or "All Posts" first',
       gapTitle: (got, exp, diff) => `ℹ Reached the last page: ${got} / ${exp} shown (${diff} gap — why?)`,
       gapTitleOpen: (got, exp, diff) => `▾ Why ${got} fetched vs. ${exp} on profile (${diff} gap)?`,
+      gapTitleMismatch: (got, postsCnt, exp, reelsCnt) =>
+        `ℹ Count note: ${got} total (Posts ${postsCnt}/${exp}, Reels ${reelsCnt} — why?)`,
+      gapTitleMismatchOpen: (got, postsCnt, exp, reelsCnt) =>
+        `▾ Why Posts ${postsCnt}/${exp} while total is ${got} (with ${reelsCnt} Reels)?`,
+      gapReasonReelsOverlap:
+        '• Reels outside main grid: creators often remove Reels from the main Posts grid (Reels tab only), so Posts grid count, profile header count, and merged Posts+Reels total frequently differ.',
       gapReasonReels: '• Reels not fetched yet: creators often hide Reels from the main grid (Reels tab only), while Instagram still counts them in the header total. Check "Reels", open the Reels tab, and fetch again.',
       gapReasonIg: '• Instagram counter drift & hidden items: header totals often include subscriber-only posts, Trial Reels, region/music-restricted items, or stale counts after deletions/archives.',
       gapReasonFooter: '• Complete capture: this is the final page Instagram serves (scrolling manually to the bottom shows the exact same posts).',
@@ -1815,34 +2052,17 @@
   }
 
   function fetchHubKnownState(username) {
-    return new Promise((resolve) => {
-      if (!username || typeof GM_xmlhttpRequest !== 'function') {
-        resolve({ ids: new Set(), timestamps: new Set() });
-        return;
+    if (!username) {
+      return Promise.resolve({ ids: new Set(), timestamps: new Set() });
+    }
+    return mmhTransport.fetchKnownIds('instagram', username, HUB_KNOWN_IDS_URL).then((data) => {
+      if (data?.ok) {
+        return {
+          ids: new Set(Array.isArray(data.ids) ? data.ids.map((x) => String(x)) : []),
+          timestamps: new Set(Array.isArray(data.timestamps) ? data.timestamps.map((x) => Number(x)) : []),
+        };
       }
-      const url = `${HUB_KNOWN_IDS_URL}?platform=instagram&username=${encodeURIComponent(username)}`;
-      GM_xmlhttpRequest({
-        method: 'GET',
-        url,
-        timeout: 1500,
-        onload: (r) => {
-          try {
-            if (r.status >= 200 && r.status < 300) {
-              const data = JSON.parse(r.responseText);
-              if (data?.ok) {
-                resolve({
-                  ids: new Set(Array.isArray(data.ids) ? data.ids.map((x) => String(x)) : []),
-                  timestamps: new Set(Array.isArray(data.timestamps) ? data.timestamps.map((x) => Number(x)) : []),
-                });
-                return;
-              }
-            }
-          } catch (_) {}
-          resolve({ ids: new Set(), timestamps: new Set() });
-        },
-        onerror: () => resolve({ ids: new Set(), timestamps: new Set() }),
-        ontimeout: () => resolve({ ids: new Set(), timestamps: new Set() }),
-      });
+      return { ids: new Set(), timestamps: new Set() };
     });
   }
 
@@ -2509,7 +2729,7 @@
         if (res.ok && res.hub_url) {
           setStatus(t.sentHub(postsArr.length), 'success');
           updateUI();
-          window.open(res.hub_url, 'ig_archiver_hub');
+          mmhTransport.openHub(res.hub_url, 'ig_archiver_hub');
           return;
         }
       } catch (_) {}
@@ -2522,27 +2742,10 @@
       updateUI();
     };
 
-    if (typeof GM_xmlhttpRequest === 'function') {
-      GM_xmlhttpRequest({
-        method: 'POST',
-        url: HUB_API_URL,
-        headers: { 'Content-Type': 'application/json' },
-        data: JSON.stringify(payload),
-        timeout: 4000,
-        onload: (r) => (r.status >= 200 && r.status < 300 ? onSuccess(r.responseText) : onError()),
-        onerror: onError,
-        ontimeout: onError,
-      });
-    } else {
-      origFetch
-        .call(pageWin, HUB_API_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        })
-        .then((r) => (r.ok ? r.text().then(onSuccess) : onError()))
-        .catch(onError);
-    }
+    mmhTransport.postManifest(payload, HUB_API_URL, origFetch).then((r) => {
+      if (r && r.ok) onSuccess(r.text);
+      else onError();
+    });
   }
 
   function importManifestFile(file) {
@@ -2669,6 +2872,10 @@
     if (uiBox || !document.body) return;
     uiBox = document.createElement('div');
     uiBox.id = 'ig-archiver-panel';
+    if (mmhTransport.isPanelHidden()) uiBox.style.display = 'none';
+    mmhTransport.onPanelVisibility((hidden) => {
+      if (uiBox) uiBox.style.display = hidden ? 'none' : '';
+    });
     uiBox.style.cssText = [
       'position:fixed',
       'right:16px',
@@ -3194,7 +3401,7 @@
       savedRunBtn.style.cursor = canFetchSaved ? 'pointer' : 'not-allowed';
     }
 
-    // Show transparent count-gap explanation if Posts finished (hasNextPage=false) with fewer items than profile header
+    // Show transparent count-gap / mismatch explanation if Posts finished (hasNextPage=false)
     if (gapNoticeWrap && gapNoticeBtn && gapNoticeBody) {
       const pTpl = state.gqlTemplates.posts;
       const postsFinished = !!pTpl && !pTpl.hasNextPage && !state.running;
@@ -3202,13 +3409,15 @@
       const ownCodes = new Set([...state.posts.keys(), ...state.reels.keys()]);
       const gotOwn = ownCodes.size;
       const exp = state.expectedPostCount;
-      const diff = typeof exp === 'number' && exp > 0 ? exp - gotOwn : 0;
+      const hasExp = typeof exp === 'number' && exp > 0;
+      const diff = hasExp ? exp - gotOwn : 0;
+      const hasAnyMismatch = hasExp && (diff !== 0 || state.posts.size !== exp);
 
-      if (postsFinished && diff > 0) {
+      if (postsFinished && hasAnyMismatch) {
         const rTpl = state.gqlTemplates.reels;
         const reelsUnfetched = !rTpl || (rTpl.hasNextPage && !rTpl.fullSweepDone);
         gapNoticeWrap.style.display = 'flex';
-        if (reelsUnfetched) {
+        if (diff > 0 && reelsUnfetched) {
           gapNoticeWrap.style.background = 'rgba(245,158,11,0.12)';
           gapNoticeWrap.style.borderColor = 'rgba(245,158,11,0.38)';
           gapNoticeBtn.style.color = '#fcd34d';
@@ -3219,13 +3428,20 @@
           gapNoticeBtn.style.color = '#cbd5e1';
           gapNoticeBody.style.borderTopColor = 'rgba(148,163,184,0.2)';
         }
-        gapNoticeBtn.textContent = state.gapNoticeOpen
-          ? t.gapTitleOpen(gotOwn, exp, diff)
-          : t.gapTitle(gotOwn, exp, diff);
+        if (diff > 0) {
+          gapNoticeBtn.textContent = state.gapNoticeOpen
+            ? t.gapTitleOpen(gotOwn, exp, diff)
+            : t.gapTitle(gotOwn, exp, diff);
+        } else {
+          gapNoticeBtn.textContent = state.gapNoticeOpen
+            ? t.gapTitleMismatchOpen(gotOwn, state.posts.size, exp, state.reels.size)
+            : t.gapTitleMismatch(gotOwn, state.posts.size, exp, state.reels.size);
+        }
         gapNoticeBody.style.display = state.gapNoticeOpen ? 'block' : 'none';
         if (state.gapNoticeOpen) {
           const lines = [];
-          if (reelsUnfetched) lines.push(t.gapReasonReels);
+          if (diff > 0 && reelsUnfetched) lines.push(t.gapReasonReels);
+          else if (state.reels.size > 0 || state.posts.size !== exp) lines.push(t.gapReasonReelsOverlap);
           lines.push(t.gapReasonIg);
           lines.push(t.gapReasonFooter);
           gapNoticeBody.innerHTML = lines.map((l) => `<div style="margin-bottom:3px;">${l}</div>`).join('');

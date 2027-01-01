@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pinterest Manifest Archiver
 // @namespace    local.pinterest.archiver
-// @version      1.2.0
+// @version      1.2.1
 // @description  Two-card UI (Current Board / Profile: Unorganized + All Boards + Created) + GET/POST resource sniffing & bookmark replay + originals HD extraction + accurate ad filter + IndexedDB + 429 protection + Local Hub bridge (schema v3)
 // @match        https://www.pinterest.com/*
 // @match        https://*.pinterest.com/*
@@ -24,11 +24,237 @@
   'use strict';
 
   const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  const __MMH_RUNTIME__ = 'userscript';
+  const __MMH_PLATFORM__ = 'pinterest';
+  if (
+    typeof document !== 'undefined' &&
+    typeof globalThis.__PIN_ARCHIVER_EXPOSE__ !== 'function' &&
+    pageWin.__MMH_LOADED_PINTEREST__
+  ) {
+    return;
+  }
+  if (typeof document !== 'undefined' && typeof globalThis.__PIN_ARCHIVER_EXPOSE__ !== 'function') {
+    pageWin.__MMH_LOADED_PINTEREST__ = __MMH_RUNTIME__;
+  }
+  // ---- Unified Transport Bridge (Userscript GM_* / MV3 Extension / Fallback) ----
+  const mmhTransport = (() => {
+    const BRIDGE_PROTO = 'mmh-mv3-bridge-v1';
+    const isExtRuntime = typeof __MMH_RUNTIME__ !== 'undefined' && __MMH_RUNTIME__ === 'extension';
+    const pendingRpc = new Map();
+    const visibilityHandlers = new Set();
+    let panelHidden = false;
+    let rpcSeq = 0;
+    let bridgeListenerAttached = false;
+
+    function targetOrigin() {
+      try {
+        if (typeof location !== 'undefined' && location.origin && location.origin !== 'null') {
+          return location.origin;
+        }
+      } catch (_) {}
+      return '*';
+    }
+
+    function nextReqId() {
+      rpcSeq += 1;
+      return `mmh_${Date.now().toString(36)}_${rpcSeq}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+
+    function ensureBridgeListener() {
+      if (bridgeListenerAttached || !isExtRuntime) return;
+      if (typeof pageWin === 'undefined' || typeof pageWin.addEventListener !== 'function') return;
+      bridgeListenerAttached = true;
+      pageWin.addEventListener('message', (event) => {
+        if (!event || event.source !== pageWin) return;
+        const msg = event.data;
+        if (!msg || typeof msg !== 'object' || msg.__proto_id !== BRIDGE_PROTO) return;
+        if (msg.dir === 'iso->main' && msg.reqId && pendingRpc.has(msg.reqId)) {
+          const entry = pendingRpc.get(msg.reqId);
+          pendingRpc.delete(msg.reqId);
+          if (entry.timer && typeof clearTimeout === 'function') clearTimeout(entry.timer);
+          entry.resolve(msg.response || { ok: false, status: 0, text: '' });
+          return;
+        }
+        if (msg.dir === 'iso->main' && msg.event === 'panel:visibility') {
+          panelHidden = !!msg.hidden;
+          for (const fn of visibilityHandlers) {
+            try { fn(panelHidden); } catch (_) {}
+          }
+        }
+      });
+    }
+
+    function sendBridgeRpc(action, payload, timeoutMs = 4500) {
+      ensureBridgeListener();
+      return new Promise((resolve) => {
+        if (typeof pageWin === 'undefined' || typeof pageWin.postMessage !== 'function') {
+          resolve({ ok: false, status: 0, text: '' });
+          return;
+        }
+        const reqId = nextReqId();
+        const timer = typeof setTimeout === 'function'
+          ? setTimeout(() => {
+              if (pendingRpc.has(reqId)) {
+                pendingRpc.delete(reqId);
+                resolve({ ok: false, status: 0, text: '', timeout: true });
+              }
+            }, timeoutMs)
+          : null;
+        pendingRpc.set(reqId, { resolve, timer });
+        try {
+          pageWin.postMessage(
+            { __proto_id: BRIDGE_PROTO, dir: 'main->iso', reqId, action, payload },
+            targetOrigin()
+          );
+        } catch (_) {
+          pendingRpc.delete(reqId);
+          if (timer && typeof clearTimeout === 'function') clearTimeout(timer);
+          resolve({ ok: false, status: 0, text: '' });
+        }
+      });
+    }
+
+    if (isExtRuntime) {
+      ensureBridgeListener();
+      sendBridgeRpc(
+        'panel:get-visibility',
+        { platform: typeof __MMH_PLATFORM__ !== 'undefined' ? __MMH_PLATFORM__ : '' },
+        1500
+      )
+        .then((res) => {
+          if (res && res.ok && typeof res.hidden === 'boolean') {
+            panelHidden = res.hidden;
+            for (const fn of visibilityHandlers) {
+              try { fn(panelHidden); } catch (_) {}
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
+    function gmRequest(opts) {
+      return new Promise((resolve) => {
+        if (typeof GM_xmlhttpRequest !== 'function') {
+          resolve(null);
+          return;
+        }
+        GM_xmlhttpRequest({
+          method: opts.method || 'GET',
+          url: opts.url,
+          headers: opts.headers,
+          data: opts.data,
+          timeout: opts.timeout || 4000,
+          onload: (r) =>
+            resolve({
+              ok: r.status >= 200 && r.status < 300,
+              status: r.status,
+              text: r.responseText || '',
+            }),
+          onerror: () => resolve({ ok: false, status: 0, text: '' }),
+          ontimeout: () => resolve({ ok: false, status: 0, text: '', timeout: true }),
+        });
+      });
+    }
+
+    return {
+      runtime: isExtRuntime ? 'extension' : 'userscript',
+
+      isPanelHidden() {
+        return panelHidden;
+      },
+
+      onPanelVisibility(fn) {
+        if (typeof fn === 'function') {
+          visibilityHandlers.add(fn);
+          if (panelHidden) {
+            try { fn(true); } catch (_) {}
+          }
+        }
+      },
+
+      async fetchKnownIds(platform, username, hubKnownIdsUrl) {
+        if (!username) return null;
+        if (isExtRuntime) {
+          const res = await sendBridgeRpc('hub:known-ids', { platform, username }, 2000);
+          if (res && res.ok && res.text) {
+            try { return JSON.parse(res.text); } catch (_) {}
+          }
+          return null;
+        }
+        if (typeof GM_xmlhttpRequest === 'function') {
+          const url = `${hubKnownIdsUrl}?platform=${encodeURIComponent(platform)}&username=${encodeURIComponent(username)}`;
+          const res = await gmRequest({ method: 'GET', url, timeout: 1500 });
+          if (res && res.ok && res.text) {
+            try { return JSON.parse(res.text); } catch (_) {}
+          }
+        }
+        return null;
+      },
+
+      async postManifest(payload, hubApiUrl, fallbackFetch) {
+        if (isExtRuntime) {
+          const res = await sendBridgeRpc('hub:post-manifest', { payload }, 5000);
+          return res || { ok: false, status: 0, text: '' };
+        }
+        if (typeof GM_xmlhttpRequest === 'function') {
+          const res = await gmRequest({
+            method: 'POST',
+            url: hubApiUrl,
+            headers: { 'Content-Type': 'application/json' },
+            data: JSON.stringify(payload),
+            timeout: 4000,
+          });
+          return res || { ok: false, status: 0, text: '' };
+        }
+        if (typeof fallbackFetch === 'function') {
+          try {
+            const r = await fallbackFetch.call(pageWin, hubApiUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            const text = r.ok ? await r.text() : '';
+            return { ok: !!r.ok, status: r.status || 0, text };
+          } catch (_) {}
+        }
+        return { ok: false, status: 0, text: '' };
+      },
+
+      async fetchCrossOriginText(url, fallbackFetch) {
+        if (isExtRuntime) {
+          const res = await sendBridgeRpc('x:fetch-bundle', { url }, 8500);
+          return res && res.ok ? res.text || '' : '';
+        }
+        if (typeof GM_xmlhttpRequest === 'function') {
+          const res = await gmRequest({ method: 'GET', url, timeout: 8000 });
+          return res && res.ok ? res.text || '' : '';
+        }
+        if (typeof fallbackFetch === 'function') {
+          try {
+            const r = await fallbackFetch.call(pageWin, url);
+            return r && r.ok ? await r.text() : '';
+          } catch (_) {}
+        }
+        return '';
+      },
+
+      openHub(hubUrl, windowName) {
+        if (isExtRuntime) {
+          sendBridgeRpc('hub:open', { url: hubUrl }, 2500).catch(() => {});
+          return;
+        }
+        if (typeof window !== 'undefined' && typeof window.open === 'function') {
+          window.open(hubUrl, windowName || 'media_archiver_hub');
+        }
+      },
+    };
+  })();
   const HUB_API_URL = 'http://127.0.0.1:18765/api/manifest';
   const HUB_KNOWN_IDS_URL = 'http://127.0.0.1:18765/api/known-ids';
   const PAGE_DELAY_MIN = 650;
   const PAGE_DELAY_MAX = 1400;
   const MAX_LIST_RETRIES = 2;
+  const MAX_CONSECUTIVE_STALE_PAGES = 3;
 
   const COOLDOWN_KEY = 'pin_archiver_cooldown_until_v1';
   const LANG_KEY = 'pin_archiver_lang_v1';
@@ -89,6 +315,7 @@
       tripped: (code, s) => `触发限流熔断 (HTTP ${code})，暂停 ${s}s`,
       backoff: (label, code, s, a, max) => `${label} 限流 (${code})，退避 ${s}s (${a}/${max})`,
       fetchingPage: (label, p) => `正在拉取「${label}」第 ${p} 页...`,
+      fetchingSections: (label) => `正在识别「${label}」子画板...`,
       fetchingBoardList: (p) => `正在获取图板列表第 ${p} 页...`,
       fetchingBoardOf: (idx, total, name, p) => `图板 ${idx}/${total}「${name}」第 ${p} 页...`,
       bucketDone: (label, n) => `「${label}」抓取完成（共 ${n} 条 Pin）`,
@@ -163,6 +390,7 @@
       tripped: (code, s) => `Circuit tripped (HTTP ${code}), pausing ${s}s`,
       backoff: (label, code, s, a, max) => `${label} rate-limited (${code}), backing off ${s}s (${a}/${max})`,
       fetchingPage: (label, p) => `Fetching "${label}" page ${p}...`,
+      fetchingSections: (label) => `Checking sub-sections in "${label}"...`,
       fetchingBoardList: (p) => `Loading boards list page ${p}...`,
       fetchingBoardOf: (idx, total, name, p) => `Board ${idx}/${total} "${name}" page ${p}...`,
       bucketDone: (label, n) => `"${label}" done (${n} pins)`,
@@ -233,6 +461,9 @@
     restoredKnownIds: new Set(), // ONLY IDs restored from previous-session IndexedDB (never today's passive sniffs)
     // Discovered boards for current user: normalized '/user/board/' -> { id, name, url, owner, slug, pinCount, sectionCount }
     boardMetaByUrl: new Map(),
+    boardSectionsByBoardKey: new Map(), // 'board:<owner>/<slug>' -> [{ id, title, slug, url, pinCount }]
+    boardSectionById: new Map(),        // sectionId -> { id, title, slug, url, pinCount, parentKey, parentName, parentOwner, parentSlug }
+    sectionsCheckedForKey: new Set(),   // boardKeys already queried via BoardSectionsResource
     boardTemplates: new Map(), // bucketKey -> template
     boardsListTemplate: null,  // GET BoardsResource template (for paginating >25 boards)
     allPinsTemplate: null,     // POST ApiResource template (/_pins/)
@@ -381,17 +612,27 @@
     // Board page: /<username>/<board-slug>/ or /<username>/<board-slug>/<section-slug>/
     const normPath = normalizeBoardPath(first, second);
     const sectionSlug = segs[2] && !segs[2].startsWith('_') ? safeDecode(segs[2]) : null;
+    const parentBucketKey = makeBoardBucketKey(first, second);
     const bucketKey = makeBoardBucketKey(first, second, sectionSlug);
     const existing = state.boardBuckets.get(bucketKey);
     const meta = state.boardMetaByUrl.get(normPath);
-    const baseBoardName = meta?.name || existing?.name || slugToDisplayName(second) || second;
-    const boardName = sectionSlug ? `${baseBoardName} - ${slugToDisplayName(sectionSlug)}` : baseBoardName;
+    const baseBoardName = meta?.name || existing?.boardName || existing?.name || slugToDisplayName(second) || second;
+    let secDisplay = sectionSlug ? slugToDisplayName(sectionSlug) : '';
+    if (sectionSlug) {
+      const secs = state.boardSectionsByBoardKey.get(parentBucketKey) || [];
+      const matchedSec = secs.find((s) => s.slug && s.slug.toLowerCase() === sectionSlug.toLowerCase());
+      if (matchedSec?.title) secDisplay = matchedSec.title;
+    }
+    const boardName = secDisplay ? `${baseBoardName} / ${secDisplay}` : baseBoardName;
 
     return {
       pageType: 'board',
       username: first,
       boardSlug: second,
       sectionSlug,
+      parentBucketKey,
+      parentBoardName: baseBoardName,
+      sectionName: secDisplay,
       bucketKey,
       boardName,
       subTab: sectionSlug ? 'section' : 'board',
@@ -571,11 +812,18 @@
   }
 
   function parsePinTimestamp(createdAt) {
-    if (typeof createdAt === 'number' && createdAt > 1000000000) {
+    if (typeof createdAt === 'number' && Number.isFinite(createdAt) && createdAt > 1000000000) {
       return createdAt > 1e12 ? Math.floor(createdAt / 1000) : Math.floor(createdAt);
     }
     if (typeof createdAt === 'string' && createdAt.trim()) {
-      const ms = Date.parse(createdAt);
+      const trimmed = createdAt.trim();
+      if (/^\d{10,13}$/.test(trimmed)) {
+        const n = Number(trimmed);
+        if (Number.isFinite(n) && n > 1000000000) {
+          return n > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
+        }
+      }
+      const ms = Date.parse(trimmed);
       if (Number.isFinite(ms) && ms > 1000000000000) return Math.floor(ms / 1000);
     }
     return null;
@@ -590,9 +838,9 @@
    */
   function isPromotedPin(raw) {
     if (!raw || typeof raw !== 'object') return false;
-    if (raw.is_promoted === true) return true;
+    if (raw.is_promoted === true || raw.is_recommendation === true) return true;
     const t = String(raw.type || '').toLowerCase();
-    if (t === 'board' || t === 'module' || t === 'header' || t === 'rich_pin_grid') return true;
+    if (t === 'board' || t === 'module' || t === 'header' || t === 'rich_pin_grid' || t === 'more_ideas' || t === 'recommendation') return true;
     if (t === 'story' && !raw.story_pin_data) return true;
     return false;
   }
@@ -606,6 +854,14 @@
     const pinId = String(raw.id || '').trim();
     if (!pinId || !/^\d{6,}$/.test(pinId)) return null;
 
+    // Filter out Pinterest "More ideas" / related pins from OTHER boards leaking into BoardFeedResource!
+    if (extraMeta.targetBoardId && raw.board?.id && String(raw.board.id) !== String(extraMeta.targetBoardId)) {
+      return null;
+    }
+    if (extraMeta.targetSectionId && raw.section?.id && String(raw.section.id) !== String(extraMeta.targetSectionId)) {
+      return null;
+    }
+
     const media = extractPinMedia(raw);
     if (media.length === 0) return null;
 
@@ -618,9 +874,21 @@
     if (!extraMeta.boardName && raw.board?.layout === 'quick_saves') {
       rawBoardName = rawBoardName || 'Quick saves';
     }
+    const secName = String(extraMeta.sectionName || raw.board_section?.title || raw.section?.title || '').trim();
+    const secId = String(extraMeta.sectionId || raw.board_section?.id || raw.section?.id || '').trim();
+    const boardPath = secName && rawBoardName ? [rawBoardName, secName] : (rawBoardName ? [rawBoardName] : []);
+    const colLabel = boardPath.join(' / ');
+    const colsList = secName && rawBoardName ? [rawBoardName, colLabel] : (rawBoardName ? [rawBoardName] : []);
+
     const boardId = String(extraMeta.boardId || raw.board?.id || '').trim();
     const sourceLink = String(raw.link || '').trim();
-    const takenAt = parsePinTimestamp(raw.created_at);
+    const takenAt = parsePinTimestamp(
+      raw.created_at ??
+        raw.story_pin_data?.metadata?.pin_created_at ??
+        raw.pin_join?.created_at ??
+        raw.saved_at ??
+        raw.updated_at
+    );
 
     const sources = Array.isArray(extraMeta.sources)
       ? [...extraMeta.sources]
@@ -641,8 +909,11 @@
       text: desc || title,
       caption: desc || title,
       board_name: rawBoardName,
-      collection_name: rawBoardName,
-      collections: rawBoardName ? [rawBoardName] : [],
+      section_name: secName,
+      section_id: secId,
+      board_path: boardPath,
+      collection_name: colLabel,
+      collections: colsList,
       board_id: boardId,
       sources,
       selected: true,
@@ -650,14 +921,23 @@
     };
   }
 
-  // ---- Bucket Management (Strictly Isolated Per Board + Profile Scopes) ----
+  // ---- Bucket Management (Strictly Isolated Per Board & Section + Profile Scopes) ----
   function getOrCreateBoardBucket(bKey, meta = {}) {
     let b = state.boardBuckets.get(bKey);
+    const parentBoard = meta.boardName || meta.parentBoardName || 'board';
+    const secName = meta.sectionName || '';
+    const displayLabel = secName ? `${parentBoard} / ${secName}` : parentBoard;
+    const bPath = secName ? [parentBoard, secName] : [parentBoard];
     if (!b) {
       b = {
         key: bKey,
         id: meta.boardId || null,
-        name: meta.boardName || 'board',
+        boardName: parentBoard,
+        sectionName: secName,
+        sectionId: meta.sectionId || null,
+        parentKey: meta.parentKey || null,
+        boardPath: bPath,
+        name: displayLabel,
         owner: meta.owner || state.username || '',
         slug: meta.slug || '',
         url: meta.url || '',
@@ -669,25 +949,42 @@
     } else {
       if (meta.boardId && !b.id) b.id = String(meta.boardId);
       if (meta.url && !b.url) b.url = String(meta.url);
-      if (meta.boardName && (!b.name || b.name === 'board' || b.name.includes('-'))) {
-        b.name = meta.boardName;
+      if (meta.sectionName && !b.sectionName) b.sectionName = String(meta.sectionName);
+      if (meta.sectionId && !b.sectionId) b.sectionId = String(meta.sectionId);
+      if (meta.parentKey && !b.parentKey) b.parentKey = String(meta.parentKey);
+      if (meta.boardName && (!b.boardName || b.boardName === 'board' || b.boardName.includes('-'))) {
+        b.boardName = String(meta.boardName);
       }
+      b.boardPath = b.sectionName ? [b.boardName, b.sectionName] : [b.boardName];
+      b.name = b.boardPath.join(' / ');
       if (typeof meta.pinCount === 'number' && meta.pinCount >= 0) b.expectedCount = meta.pinCount;
       if (typeof meta.sectionCount === 'number' && meta.sectionCount >= 0) b.sectionCount = meta.sectionCount;
     }
     return b;
   }
 
+  function applyBucketMetaToPin(pin, b) {
+    const bName = b.boardName || b.name || '';
+    const sName = b.sectionName || '';
+    const bPath = sName && bName ? [bName, sName] : (bName ? [bName] : []);
+    const colLabel = bPath.join(' / ');
+    const cols = sName && bName ? [bName, colLabel] : (bName ? [bName] : []);
+    return {
+      ...pin,
+      board_name: bName,
+      section_name: sName,
+      section_id: b.sectionId || pin.section_id || '',
+      board_path: bPath,
+      collection_name: colLabel,
+      collections: cols,
+      sources: ['pin', 'board'],
+    };
+  }
+
   function upsertBoardPin(bKey, pin, meta = {}, persist = true) {
     if (!bKey || !pin) return;
     const b = getOrCreateBoardBucket(bKey, meta);
-    const tagged = {
-      ...pin,
-      board_name: b.name,
-      collection_name: b.name,
-      collections: [b.name],
-      sources: ['pin', 'board'],
-    };
+    const tagged = applyBucketMetaToPin(pin, b);
     const ex = b.items.get(pin.id);
     if (!ex || (tagged.media.length > ex.media.length) || (!ex.title && tagged.title)) {
       b.items.set(pin.id, ex ? { ...ex, ...tagged, selected: ex.selected !== false } : tagged);
@@ -728,6 +1025,18 @@
     return n;
   }
 
+  function getBoardBucketsForKey(bKey) {
+    const matches = [];
+    for (const b of state.boardBuckets.values()) {
+      if (b.key === bKey || b.parentKey === bKey) {
+        matches.push(b);
+      }
+    }
+    // Root board first, then child sections so section metadata always takes priority on overlapping pins
+    matches.sort((a, b) => (a.sectionName ? 1 : 0) - (b.sectionName ? 1 : 0));
+    return matches;
+  }
+
   function getBoardItemsForSend(scopeOverride = null) {
     const route = getRouteInfo();
     const onBoard = route.pageType === 'board' && !!route.bucketKey;
@@ -739,19 +1048,20 @@
 
     if (scope === 'current') {
       if (!onBoard) return out;
-      const b = state.boardBuckets.get(route.bucketKey);
-      if (!b) return out;
-      for (const [id, item] of b.items.entries()) {
-        out.set(id, { ...item, board_name: b.name, collection_name: b.name, collections: [b.name] });
+      for (const b of getBoardBucketsForKey(route.bucketKey)) {
+        for (const [id, item] of b.items.entries()) {
+          out.set(id, applyBucketMetaToPin(item, b));
+        }
       }
       return out;
     }
 
-    for (const b of state.boardBuckets.values()) {
+    const ordered = Array.from(state.boardBuckets.values()).sort(
+      (a, b) => (a.sectionName ? 1 : 0) - (b.sectionName ? 1 : 0)
+    );
+    for (const b of ordered) {
       for (const [id, item] of b.items.entries()) {
-        if (!out.has(id)) {
-          out.set(id, { ...item, board_name: b.name, collection_name: b.name, collections: [b.name] });
-        }
+        out.set(id, applyBucketMetaToPin(item, b));
       }
     }
     return out;
@@ -762,11 +1072,14 @@
     const route = getRouteInfo();
     const onAllPinsPage = route.subTab === '_pins' || route.subTab === 'pins';
 
-    // 1. All boards pins (when checked)
+    // 1. All boards pins (root boards first, then child sections so pins always keep their exact section subfolder)
     if (state.optAllBoards) {
-      for (const b of state.boardBuckets.values()) {
+      const ordered = Array.from(state.boardBuckets.values()).sort(
+        (a, b) => (a.sectionName ? 1 : 0) - (b.sectionName ? 1 : 0)
+      );
+      for (const b of ordered) {
         for (const [id, item] of b.items.entries()) {
-          out.set(id, { ...item, board_name: b.name, collection_name: b.name, collections: [b.name] });
+          out.set(id, applyBucketMetaToPin(item, b));
         }
       }
     }
@@ -875,6 +1188,10 @@
         boards.push({
           key: bKey,
           id: b.id,
+          boardName: b.boardName,
+          sectionName: b.sectionName || '',
+          sectionId: b.sectionId || '',
+          parentKey: b.parentKey || '',
           name: b.name,
           owner: b.owner,
           slug: b.slug,
@@ -911,7 +1228,10 @@
               p,
               {
                 boardId: sb.id,
-                boardName: sb.name,
+                boardName: sb.boardName || sb.name,
+                sectionName: sb.sectionName || '',
+                sectionId: sb.sectionId || '',
+                parentKey: sb.parentKey || '',
                 owner: sb.owner,
                 slug: sb.slug,
                 url: sb.url,
@@ -1032,7 +1352,7 @@
 
       const norm = normalizeBoardPath(parsedRoute.username, parsedRoute.boardSlug);
       const pinCount = typeof b.pin_count === 'number' ? b.pin_count : null;
-      const sectionCount = typeof b.section_count === 'number' ? b.section_count : 0;
+      const sectionCount = typeof b.section_count === 'number' ? b.section_count : null;
       state.boardMetaByUrl.set(norm, {
         id: bId,
         name: bName,
@@ -1046,12 +1366,94 @@
       const bKey = makeBoardBucketKey(parsedRoute.username, parsedRoute.boardSlug);
       const exBucket = state.boardBuckets.get(bKey);
       if (exBucket) {
-        if (bName) exBucket.name = bName;
+        if (bName) {
+          exBucket.boardName = bName;
+          exBucket.boardPath = exBucket.sectionName ? [bName, exBucket.sectionName] : [bName];
+          exBucket.name = exBucket.boardPath.join(' / ');
+        }
         if (bId && !exBucket.id) exBucket.id = bId;
         if (pinCount !== null) exBucket.expectedCount = pinCount;
-        exBucket.sectionCount = sectionCount;
+        if (sectionCount !== null) exBucket.sectionCount = sectionCount;
+      }
+      for (const sb of state.boardBuckets.values()) {
+        if (sb.parentKey === bKey && bName) {
+          sb.boardName = bName;
+          sb.boardPath = sb.sectionName ? [bName, sb.sectionName] : [bName];
+          sb.name = sb.boardPath.join(' / ');
+        }
       }
     }
+  }
+
+  function learnSectionsFromItems(items, parentMeta = {}) {
+    const parentOwner = String(parentMeta.owner || state.username || '').trim();
+    const parentSlug = String(parentMeta.slug || '').trim();
+    const parentName = String(parentMeta.name || parentSlug || 'board').trim();
+    const parentId = String(parentMeta.id || '').trim();
+    if (!parentOwner || !parentSlug) return [];
+
+    const parentKey = makeBoardBucketKey(parentOwner, parentSlug);
+    state.sectionsCheckedForKey.add(parentKey);
+    if (!Array.isArray(items) || items.length === 0) {
+      return state.boardSectionsByBoardKey.get(parentKey) || [];
+    }
+
+    const existingList = state.boardSectionsByBoardKey.get(parentKey) || [];
+    const byIdOrSlug = new Map();
+    for (const prev of existingList) {
+      byIdOrSlug.set(prev.id || prev.slug, prev);
+    }
+
+    for (const s of items) {
+      if (!s || typeof s !== 'object') continue;
+      const secId = String(s.id || '').trim();
+      const secTitle = String(s.title || s.name || '').trim();
+      const rawUrl = String(s.url || '').trim();
+      let secSlug = String(s.slug || '').trim();
+      if (!secSlug && rawUrl) {
+        const segs = rawUrl.split('/').filter(Boolean);
+        secSlug = segs[2] ? safeDecode(segs[2]) : (segs[segs.length - 1] ? safeDecode(segs[segs.length - 1]) : '');
+      }
+      if (!secSlug && secTitle) {
+        secSlug = secTitle.toLowerCase().replace(/\s+/g, '-');
+      }
+      if (!secId && !secSlug) continue;
+
+      const pinCount = typeof s.pin_count === 'number' ? s.pin_count : null;
+      const secUrl = rawUrl || `/${encodeURIComponent(parentOwner)}/${encodeURIComponent(parentSlug)}/${encodeURIComponent(secSlug)}/`;
+      const secKey = makeBoardBucketKey(parentOwner, parentSlug, secSlug);
+      const secInfo = {
+        id: secId,
+        key: secKey,
+        title: secTitle || slugToDisplayName(secSlug) || secSlug,
+        slug: secSlug,
+        url: secUrl,
+        pinCount,
+        parentId,
+        parentOwner,
+        parentSlug,
+        parentName,
+        parentKey,
+      };
+      if (secId) state.boardSectionById.set(secId, secInfo);
+      byIdOrSlug.set(secId || secSlug, secInfo);
+
+      const exBucket = state.boardBuckets.get(secKey);
+      if (exBucket) {
+        exBucket.boardName = parentName;
+        exBucket.sectionName = secInfo.title;
+        if (secId) exBucket.sectionId = secId;
+        exBucket.parentKey = parentKey;
+        exBucket.boardPath = [parentName, secInfo.title];
+        exBucket.name = `${parentName} / ${secInfo.title}`;
+        if (!exBucket.url) exBucket.url = secUrl;
+        if (pinCount !== null) exBucket.expectedCount = pinCount;
+      }
+    }
+
+    const merged = Array.from(byIdOrSlug.values());
+    state.boardSectionsByBoardKey.set(parentKey, merged);
+    return merged;
   }
 
   function processCapturedResource(reqUrl, headersObj, respText, reqMeta = {}) {
@@ -1118,11 +1520,37 @@
       return;
     }
 
+    // 1b. Board Sections list (/resource/BoardSectionsResource/get/)
+    if (/^BoardSectionsResource$/i.test(resName)) {
+      recordRecentResource(resName);
+      const boardId = String(options.board_id || '');
+      const routeFromSource = sourceUrl ? parsePinterestRoute(sourceUrl) : getRouteInfo();
+      let parentMeta = null;
+      for (const bm of state.boardMetaByUrl.values()) {
+        if (boardId && bm.id === boardId) { parentMeta = bm; break; }
+      }
+      if (!parentMeta && routeFromSource?.username && routeFromSource?.boardSlug) {
+        parentMeta = state.boardMetaByUrl.get(normalizeBoardPath(routeFromSource.username, routeFromSource.boardSlug)) || {
+          id: boardId,
+          owner: routeFromSource.username,
+          slug: routeFromSource.boardSlug,
+          name: routeFromSource.parentBoardName || routeFromSource.boardName,
+          url: `/${routeFromSource.username}/${routeFromSource.boardSlug}/`,
+        };
+      }
+      if (parentMeta) {
+        learnSectionsFromItems(rr.data, parentMeta);
+      }
+      updateUI();
+      return;
+    }
+
     const items = Array.isArray(rr.data) ? rr.data : [];
 
     // 2. Board Feed & Board Section Feed
     if (/^(BoardFeedResource|BoardSectionPinsResource)$/i.test(resName)) {
       recordRecentResource(resName);
+      const isSectionFeed = /^BoardSectionPinsResource$/i.test(resName);
       const route = getRouteInfo();
       const routeFromSource = sourceUrl ? parsePinterestRoute(sourceUrl) : null;
       const routeFromOpt = options.board_url ? parsePinterestRoute(options.board_url) : null;
@@ -1132,51 +1560,76 @@
           : routeFromSource?.pageType === 'board'
           ? routeFromSource
           : route;
-      if (!effRoute.bucketKey) return;
 
       const boardId = String(options.board_id || '');
-      const normPath = effRoute.username && effRoute.boardSlug ? normalizeBoardPath(effRoute.username, effRoute.boardSlug) : '';
+      const sectionId = isSectionFeed ? String(options.section_id || '') : '';
+      const learnedSec = sectionId ? state.boardSectionById.get(sectionId) : null;
+
+      let parentOwner = effRoute.username || learnedSec?.parentOwner || state.username || '';
+      let parentSlug = effRoute.boardSlug || learnedSec?.parentSlug || '';
+      const normPath = parentOwner && parentSlug ? normalizeBoardPath(parentOwner, parentSlug) : '';
       const learned = normPath ? state.boardMetaByUrl.get(normPath) : null;
-      const boardName = learned?.name || effRoute.boardName || effRoute.boardSlug || 'board';
+      const parentBoardName = learned?.name || learnedSec?.parentName || effRoute.parentBoardName || effRoute.boardName || parentSlug || 'board';
+      const parentBucketKey = makeBoardBucketKey(parentOwner, parentSlug);
+      const sectionTitle = learnedSec?.title || (isSectionFeed && effRoute.sectionSlug ? slugToDisplayName(effRoute.sectionSlug) : '');
+      const sectionSlug = learnedSec?.slug || effRoute.sectionSlug || (sectionTitle ? sectionTitle.toLowerCase().replace(/\s+/g, '-') : '');
+      const targetBucketKey = sectionSlug ? makeBoardBucketKey(parentOwner, parentSlug, sectionSlug) : (effRoute.bucketKey || parentBucketKey);
+      if (!targetBucketKey) return;
 
       let added = 0;
       for (const rawPin of items) {
         const parsed = parsePinObject(rawPin, {
-          boardName,
-          boardId,
-          fallbackOwner: effRoute.username || state.username || '',
+          boardName: parentBoardName,
+          boardId: boardId || learned?.id || '',
+          sectionName: sectionTitle,
+          sectionId,
+          targetBoardId: boardId || learned?.id || '',
+          targetSectionId: sectionId,
+          fallbackOwner: parentOwner || state.username || '',
         });
         if (parsed) {
-          upsertBoardPin(effRoute.bucketKey, parsed, {
-            boardId,
-            boardName,
-            owner: effRoute.username || state.username || '',
-            slug: effRoute.boardSlug || '',
-            url: learned?.url || options.board_url || '',
-            pinCount: learned?.pinCount,
+          const pinSecName = parsed.section_name || sectionTitle;
+          const pinSecId = parsed.section_id || sectionId;
+          const pinBKey = pinSecName && !sectionSlug
+            ? makeBoardBucketKey(parentOwner, parentSlug, pinSecName.toLowerCase().replace(/\s+/g, '-'))
+            : targetBucketKey;
+          upsertBoardPin(pinBKey, parsed, {
+            boardId: boardId || learned?.id || '',
+            boardName: parentBoardName,
+            sectionName: pinSecName,
+            sectionId: pinSecId,
+            parentKey: pinSecName ? parentBucketKey : null,
+            owner: parentOwner,
+            slug: sectionSlug || parentSlug,
+            url: learnedSec?.url || learned?.url || options.board_url || '',
+            pinCount: learnedSec?.pinCount ?? learned?.pinCount,
             sectionCount: learned?.sectionCount,
           });
           added++;
         }
       }
 
-      const prevTpl = state.boardTemplates.get(effRoute.bucketKey);
-      state.boardTemplates.set(effRoute.bucketKey, {
+      const prevTpl = state.boardTemplates.get(targetBucketKey);
+      state.boardTemplates.set(targetBucketKey, {
         method: 'GET',
         url: fullUrl,
         body: null,
         headers: headersObj,
         resName,
-        bucketKey: effRoute.bucketKey,
-        boardId,
-        boardName,
-        includeSectionPins: !effRoute.sectionSlug,
+        bucketKey: targetBucketKey,
+        parentKey: sectionSlug ? parentBucketKey : null,
+        boardId: boardId || learned?.id || '',
+        boardName: parentBoardName,
+        sectionId,
+        sectionName: sectionTitle,
+        expectedCount: learnedSec?.pinCount ?? learned?.pinCount ?? null,
+        includeSectionPins: !isSectionFeed && !effRoute.sectionSlug,
         lastBookmark: hasNext ? bookmark : null,
         hasNextPage: hasNext,
         restartFromStart: !!prevTpl?.restartFromStart || (!prevTpl && hadBookmark),
         fullSweepDone: !hasNext,
       });
-      console.log(`[Pinterest Archiver] Captured ${resName} board=${boardName} added=${added} hasNext=${hasNext}`);
+      console.log(`[Pinterest Archiver] Captured ${resName} board=${parentBoardName}${sectionTitle ? '/' + sectionTitle : ''} added=${added} hasNext=${hasNext}`);
       updateUI();
       return;
     }
@@ -1458,12 +1911,140 @@
       bucketKey: bKey,
       boardId: String(boardMeta.id),
       boardName: boardMeta.name,
+      expectedCount: typeof boardMeta.pinCount === 'number' ? boardMeta.pinCount : null,
       includeSectionPins: true,
       lastBookmark: null,
       hasNextPage: true,
       restartFromStart: true,
       fullSweepDone: false,
     };
+  }
+
+  function makeSyntheticBoardSectionsUrl(boardId, boardUrl) {
+    const origin = typeof location !== 'undefined' ? location.origin : 'https://www.pinterest.com';
+    const src = boardUrl || '/';
+    const data = {
+      options: {
+        board_id: String(boardId),
+        page_size: 25,
+      },
+      context: {},
+    };
+    const u = new URL('/resource/BoardSectionsResource/get/', origin);
+    u.searchParams.set('source_url', src);
+    u.searchParams.set('data', JSON.stringify(data));
+    return u.toString();
+  }
+
+  function makeSyntheticBoardSectionPinsTpl(boardMeta, sectionMeta) {
+    const origin = typeof location !== 'undefined' ? location.origin : 'https://www.pinterest.com';
+    const secUrl = sectionMeta.url || `/${encodeURIComponent(boardMeta.owner)}/${encodeURIComponent(boardMeta.slug)}/${encodeURIComponent(sectionMeta.slug)}/`;
+    const data = {
+      options: {
+        board_id: String(boardMeta.id),
+        section_id: String(sectionMeta.id),
+        field_set_key: 'react_grid_pin',
+        layout: 'default',
+        page_size: 25,
+        redux_normalize_feed: true,
+      },
+      context: {},
+    };
+    const u = new URL('/resource/BoardSectionPinsResource/get/', origin);
+    u.searchParams.set('source_url', secUrl);
+    u.searchParams.set('data', JSON.stringify(data));
+    const pKey = makeBoardBucketKey(boardMeta.owner, boardMeta.slug);
+    const sKey = sectionMeta.key || makeBoardBucketKey(boardMeta.owner, boardMeta.slug, sectionMeta.slug);
+    return {
+      method: 'GET',
+      url: u.toString(),
+      body: null,
+      headers: {
+        ...state.lastHeaders,
+        'x-pinterest-pws-handler': 'www/[username]/[slug]/[section_slug].js',
+        'x-pinterest-source-url': secUrl,
+      },
+      resName: 'BoardSectionPinsResource',
+      bucketKey: sKey,
+      parentKey: pKey,
+      boardId: String(boardMeta.id),
+      boardName: boardMeta.name,
+      sectionId: String(sectionMeta.id),
+      sectionName: sectionMeta.title,
+      expectedCount: typeof sectionMeta.pinCount === 'number' ? sectionMeta.pinCount : null,
+      includeSectionPins: false,
+      lastBookmark: null,
+      hasNextPage: true,
+      restartFromStart: true,
+      fullSweepDone: false,
+    };
+  }
+
+  async function ensureBoardSections(boardMeta, targetCard = 'board') {
+    if (!boardMeta?.owner || !boardMeta?.slug) return [];
+    const bKey = makeBoardBucketKey(boardMeta.owner, boardMeta.slug);
+    const existing = state.boardSectionsByBoardKey.get(bKey) || [];
+    if (state.sectionsCheckedForKey.has(bKey) || !boardMeta.id || boardMeta.sectionCount === 0) {
+      return existing;
+    }
+
+    const t = getT();
+    const bUrl = boardMeta.url || `/${encodeURIComponent(boardMeta.owner)}/${encodeURIComponent(boardMeta.slug)}/`;
+    const listTpl = {
+      method: 'GET',
+      url: makeSyntheticBoardSectionsUrl(boardMeta.id, bUrl),
+      body: null,
+      headers: {
+        ...state.lastHeaders,
+        'x-pinterest-pws-handler': 'www/[username]/[slug].js',
+        'x-pinterest-source-url': bUrl,
+      },
+      resName: 'BoardSectionsResource',
+    };
+
+    const seenBm = new Set();
+    let cursor = null;
+    let isFirst = true;
+    let page = 0;
+
+    while (!state.stopFlag && (isFirst || cursor)) {
+      page++;
+      setStatus(t.fetchingSections(boardMeta.name || boardMeta.slug, page), 'info', targetCard);
+      updateUI();
+      let reqSpec;
+      try {
+        reqSpec = buildBookmarkedRequest(listTpl, isFirst ? null : cursor);
+      } catch (_) {
+        break;
+      }
+      const res = await requestWithCircuitBreaker(reqSpec, listTpl.headers, boardMeta.name || 'Sections', targetCard);
+      if (!res.ok) {
+        if (res.tripped) return existing;
+        break;
+      }
+      let json;
+      try {
+        json = JSON.parse(res.text);
+      } catch (_) {
+        break;
+      }
+      const rr = json?.resource_response;
+      learnSectionsFromItems(rr?.data, {
+        id: boardMeta.id,
+        owner: boardMeta.owner,
+        slug: boardMeta.slug,
+        name: boardMeta.name,
+        url: bUrl,
+      });
+      isFirst = false;
+      const nextBm = typeof rr?.bookmark === 'string' && rr.bookmark !== '-end-' ? rr.bookmark : null;
+      if (!nextBm || seenBm.has(nextBm)) break;
+      seenBm.add(nextBm);
+      cursor = nextBm;
+      await sleep(jitter(PAGE_DELAY_MIN, PAGE_DELAY_MAX));
+    }
+    state.sectionsCheckedForKey.add(bKey);
+    return state.boardSectionsByBoardKey.get(bKey) || [];
   }
 
   function makeSyntheticBoardlessTpl(username, userId) {
@@ -1560,31 +2141,12 @@
   }
 
   function fetchHubKnownIds(username) {
-    return new Promise((resolve) => {
-      if (!username || typeof GM_xmlhttpRequest !== 'function') {
-        resolve(new Set());
-        return;
+    if (!username) return Promise.resolve(new Set());
+    return mmhTransport.fetchKnownIds('pinterest', username, HUB_KNOWN_IDS_URL).then((data) => {
+      if (data?.ok && Array.isArray(data.ids)) {
+        return new Set(data.ids.map((x) => String(x)));
       }
-      const url = `${HUB_KNOWN_IDS_URL}?platform=pinterest&username=${encodeURIComponent(username)}`;
-      GM_xmlhttpRequest({
-        method: 'GET',
-        url,
-        timeout: 1500,
-        onload: (r) => {
-          try {
-            if (r.status >= 200 && r.status < 300) {
-              const data = JSON.parse(r.responseText);
-              if (data?.ok && Array.isArray(data.ids)) {
-                resolve(new Set(data.ids.map((x) => String(x))));
-                return;
-              }
-            }
-          } catch (_) {}
-          resolve(new Set());
-        },
-        onerror: () => resolve(new Set()),
-        ontimeout: () => resolve(new Set()),
-      });
+      return new Set();
     });
   }
 
@@ -1597,6 +2159,7 @@
       extraOptions = null,
       statusFormatter = null,
       knownIds = null,
+      expectedCount = null,
     } = opts;
 
     const incremental = !!state.optIncremental && knownIds instanceof Set && knownIds.size > 0;
@@ -1605,12 +2168,17 @@
       return { ok: true, skippedDone: true };
     }
 
+    const expectedLimit = typeof expectedCount === 'number' && expectedCount > 0
+      ? expectedCount
+      : (typeof tpl.expectedCount === 'number' && tpl.expectedCount > 0 ? tpl.expectedCount : null);
     const seenBookmarks = new Set();
+    const seenInSweep = new Set();
     let cursor = shouldRestart ? null : tpl.lastBookmark;
     if (cursor) seenBookmarks.add(cursor);
     let isFirst = shouldRestart;
     let page = 0;
     let totalNew = 0;
+    let consecutiveStalePages = 0;
 
     while (!state.stopFlag && (isFirst || cursor)) {
       page++;
@@ -1637,13 +2205,20 @@
 
       const rr = json?.resource_response;
       const items = Array.isArray(rr?.data) ? rr.data : [];
+      let uniqueOnPage = 0;
       let newOnPage = 0;
       let knownOnPage = 0;
       for (const rawPin of items) {
         const resId = onItem(rawPin);
-        if (incremental && resId) {
-          if (knownIds.has(resId)) knownOnPage++;
-          else { newOnPage++; totalNew++; }
+        if (resId) {
+          if (!seenInSweep.has(resId)) {
+            seenInSweep.add(resId);
+            uniqueOnPage++;
+          }
+          if (incremental) {
+            if (knownIds.has(resId)) knownOnPage++;
+            else { newOnPage++; totalNew++; }
+          }
         }
       }
       updateUI();
@@ -1655,14 +2230,22 @@
         return { ok: true, incrementalStopped: true, addedNew: totalNew };
       }
 
-      const nextBm = typeof rr?.bookmark === 'string' && rr.bookmark !== '-end-' ? rr.bookmark : null;
-      tpl.lastBookmark = nextBm;
-      tpl.hasNextPage = !!nextBm && items.length > 0;
+      if (uniqueOnPage === 0) consecutiveStalePages++;
+      else consecutiveStalePages = 0;
 
-      if (!tpl.hasNextPage || !nextBm || seenBookmarks.has(nextBm)) {
+      const nextBm = typeof rr?.bookmark === 'string' && rr.bookmark !== '-end-' ? rr.bookmark : null;
+      const hitExpectedStale = expectedLimit !== null && uniqueOnPage === 0 && seenInSweep.size >= expectedLimit;
+      const hitStaleLimit = consecutiveStalePages >= MAX_CONSECUTIVE_STALE_PAGES;
+
+      if (!nextBm || items.length === 0 || seenBookmarks.has(nextBm) || hitExpectedStale || hitStaleLimit) {
+        tpl.lastBookmark = null;
+        tpl.hasNextPage = false;
         tpl.fullSweepDone = true;
         break;
       }
+
+      tpl.lastBookmark = nextBm;
+      tpl.hasNextPage = true;
       seenBookmarks.add(nextBm);
       cursor = nextBm;
       await sleep(jitter(PAGE_DELAY_MIN, PAGE_DELAY_MAX));
@@ -1694,6 +2277,155 @@
     return { msg: t.bucketDone(boardName, fetchedCount), tone: 'success' };
   }
 
+  async function fetchBoardHierarchy(bm, opts = {}) {
+    const {
+      targetCard = 'board',
+      knownIds = null,
+      boardIdx = null,
+      boardTotal = null,
+      existingRootTpl = null,
+    } = opts;
+    const t = getT();
+    const bKey = makeBoardBucketKey(bm.owner, bm.slug);
+    const sections = await ensureBoardSections(bm, targetCard);
+    const hasSections = sections.length > 0;
+
+    let rootTpl = existingRootTpl || state.boardTemplates.get(bKey);
+    if (!rootTpl && bm.id) {
+      rootTpl = makeSyntheticBoardFeedTpl(bm);
+      state.boardTemplates.set(bKey, rootTpl);
+    }
+
+    let lastRes = { ok: true };
+    let totalAddedNew = 0;
+    let anyIncrementalStopped = false;
+
+    if (rootTpl) {
+      if (hasSections && rootTpl.includeSectionPins) {
+        rootTpl.includeSectionPins = false;
+        rootTpl.restartFromStart = true;
+      }
+      const extraOpts = hasSections
+        ? { filter_section_pins: true }
+        : (rootTpl.includeSectionPins ? { filter_section_pins: false } : null);
+      const rootLabel = boardTotal !== null
+        ? bm.name
+        : (rootTpl.boardName || bm.name);
+      const rootStatusFmt = boardTotal !== null
+        ? (page) => t.fetchingBoardOf(boardIdx + 1, boardTotal, bm.name, page)
+        : null;
+
+      const rRoot = await replayPinsTemplate(rootTpl, {
+        targetCard,
+        label: rootLabel,
+        extraOptions: extraOpts,
+        knownIds,
+        expectedCount: hasSections ? null : bm.pinCount,
+        statusFormatter: rootStatusFmt,
+        isEmpty: () => (state.boardBuckets.get(rootTpl.bucketKey)?.items.size || 0) === 0,
+        onItem: (rawPin) => {
+          const parsed = parsePinObject(rawPin, {
+            boardName: bm.name,
+            boardId: bm.id,
+            targetBoardId: bm.id,
+            fallbackOwner: bm.owner || state.username || '',
+          });
+          if (parsed) {
+            const secName = parsed.section_name || '';
+            const secId = parsed.section_id || '';
+            const targetKey = secName
+              ? makeBoardBucketKey(bm.owner, bm.slug, secName.toLowerCase().replace(/\s+/g, '-'))
+              : bKey;
+            upsertBoardPin(targetKey, parsed, {
+              boardId: bm.id,
+              boardName: bm.name,
+              sectionName: secName,
+              sectionId: secId,
+              parentKey: secName ? bKey : null,
+              owner: bm.owner,
+              slug: bm.slug,
+              url: bm.url,
+              pinCount: hasSections ? null : bm.pinCount,
+              sectionCount: hasSections ? sections.length : bm.sectionCount,
+            });
+            return parsed.id;
+          }
+          return null;
+        },
+      });
+      if (!rRoot.ok) return rRoot;
+      if (rRoot.incrementalStopped) {
+        anyIncrementalStopped = true;
+        totalAddedNew += rRoot.addedNew || 0;
+      }
+      lastRes = rRoot;
+    }
+
+    for (let sIdx = 0; sIdx < sections.length && !state.stopFlag; sIdx++) {
+      const sec = sections[sIdx];
+      let sTpl = state.boardTemplates.get(sec.key);
+      if (!sTpl) {
+        sTpl = makeSyntheticBoardSectionPinsTpl(bm, sec);
+        state.boardTemplates.set(sec.key, sTpl);
+      }
+      const secLabel = `${bm.name} / ${sec.title}`;
+      const secStatusFmt = (page) => boardTotal !== null
+        ? t.fetchingBoardOf(boardIdx + 1, boardTotal, `${secLabel} (${sIdx + 1}/${sections.length})`, page)
+        : t.fetchingBoardOf(sIdx + 1, sections.length, secLabel, page);
+
+      const rSec = await replayPinsTemplate(sTpl, {
+        targetCard,
+        label: secLabel,
+        knownIds,
+        expectedCount: sec.pinCount,
+        statusFormatter: secStatusFmt,
+        isEmpty: () => (state.boardBuckets.get(sec.key)?.items.size || 0) === 0,
+        onItem: (rawPin) => {
+          const parsed = parsePinObject(rawPin, {
+            boardName: bm.name,
+            boardId: bm.id,
+            sectionName: sec.title,
+            sectionId: sec.id,
+            targetBoardId: bm.id,
+            targetSectionId: sec.id,
+            fallbackOwner: bm.owner || state.username || '',
+          });
+          if (parsed) {
+            upsertBoardPin(sec.key, parsed, {
+              boardId: bm.id,
+              boardName: bm.name,
+              sectionName: sec.title,
+              sectionId: sec.id,
+              parentKey: bKey,
+              owner: bm.owner,
+              slug: sec.slug,
+              url: sec.url,
+              pinCount: sec.pinCount,
+            });
+            return parsed.id;
+          }
+          return null;
+        },
+      });
+      if (!rSec.ok) return rSec;
+      if (rSec.incrementalStopped) {
+        anyIncrementalStopped = true;
+        totalAddedNew += rSec.addedNew || 0;
+      }
+      lastRes = rSec;
+      if (sIdx + 1 < sections.length && !rSec.skippedDone) {
+        await sleep(jitter(PAGE_DELAY_MIN, PAGE_DELAY_MAX));
+      }
+    }
+
+    return {
+      ok: true,
+      skippedDone: !!lastRes.skippedDone && !hasSections,
+      incrementalStopped: anyIncrementalStopped,
+      addedNew: totalAddedNew,
+    };
+  }
+
   async function startBoardFetch() {
     if (state.running) return;
     syncRouteState();
@@ -1710,19 +2442,28 @@
       updateUI();
       return;
     }
+
+    const parentKey = route.parentBucketKey || route.bucketKey;
+    const normPath = normalizeBoardPath(route.username, route.boardSlug);
+    const learned = state.boardMetaByUrl.get(normPath);
     let tpl = state.boardTemplates.get(route.bucketKey);
-    if (!tpl) {
-      const normPath = normalizeBoardPath(route.username, route.boardSlug);
-      const learned = state.boardMetaByUrl.get(normPath);
-      if (learned?.id) {
-        tpl = makeSyntheticBoardFeedTpl(learned);
-        state.boardTemplates.set(route.bucketKey, tpl);
-      } else {
-        setStatus(t.hintScrollBoard(route.boardName), 'warn', 'board');
-        updateUI();
-        return;
-      }
+    const rootTpl = state.boardTemplates.get(parentKey);
+
+    if (!tpl && !learned?.id && !rootTpl) {
+      setStatus(t.hintScrollBoard(route.boardName), 'warn', 'board');
+      updateUI();
+      return;
     }
+
+    const boardMeta = learned || {
+      id: tpl?.boardId || rootTpl?.boardId || '',
+      name: tpl?.boardName || rootTpl?.boardName || route.parentBoardName || route.boardName,
+      owner: route.username,
+      slug: route.boardSlug,
+      url: `/${encodeURIComponent(route.username)}/${encodeURIComponent(route.boardSlug)}/`,
+      pinCount: rootTpl?.expectedCount ?? state.boardBuckets.get(parentKey)?.expectedCount ?? null,
+      sectionCount: state.boardBuckets.get(parentKey)?.sectionCount ?? null,
+    };
 
     state.boardSendScope = 'current';
     state.running = true;
@@ -1735,38 +2476,83 @@
       for (const id of state.restoredKnownIds) knownIds.add(id);
     }
 
-    const extraOpts = tpl.includeSectionPins ? { filter_section_pins: false } : null;
-    const res = await replayPinsTemplate(tpl, {
-      targetCard: 'board',
-      label: tpl.boardName || route.boardName,
-      extraOptions: extraOpts,
-      knownIds,
-      isEmpty: () => (state.boardBuckets.get(tpl.bucketKey)?.items.size || 0) === 0,
-      onItem: (rawPin) => {
-        const parsed = parsePinObject(rawPin, {
-          boardName: tpl.boardName,
-          boardId: tpl.boardId,
-          fallbackOwner: route.username || state.username || '',
-        });
-        if (parsed) {
-          upsertBoardPin(tpl.bucketKey, parsed, { boardId: tpl.boardId, boardName: tpl.boardName });
-          return parsed.id;
+    let res;
+    if (route.sectionSlug) {
+      // User is specifically viewing one child section URL
+      let secTpl = tpl;
+      let secMeta = null;
+      if (!secTpl) {
+        const secs = await ensureBoardSections(boardMeta, 'board');
+        secMeta = secs.find((s) => s.slug && s.slug.toLowerCase() === route.sectionSlug.toLowerCase()) || null;
+        if (secMeta) {
+          secTpl = makeSyntheticBoardSectionPinsTpl(boardMeta, secMeta);
+          state.boardTemplates.set(route.bucketKey, secTpl);
         }
-        return null;
-      },
-    });
+      }
+      if (!secTpl) {
+        res = { ok: false, reason: t.hintScrollBoard(route.boardName) };
+      } else {
+        const sTitle = secTpl.sectionName || secMeta?.title || route.sectionName || slugToDisplayName(route.sectionSlug);
+        const sId = secTpl.sectionId || secMeta?.id || '';
+        res = await replayPinsTemplate(secTpl, {
+          targetCard: 'board',
+          label: `${boardMeta.name} / ${sTitle}`,
+          knownIds,
+          expectedCount: secTpl.expectedCount ?? secMeta?.pinCount ?? null,
+          isEmpty: () => (state.boardBuckets.get(route.bucketKey)?.items.size || 0) === 0,
+          onItem: (rawPin) => {
+            const parsed = parsePinObject(rawPin, {
+              boardName: boardMeta.name,
+              boardId: boardMeta.id,
+              sectionName: sTitle,
+              sectionId: sId,
+              targetBoardId: boardMeta.id,
+              targetSectionId: sId,
+              fallbackOwner: route.username || state.username || '',
+            });
+            if (parsed) {
+              upsertBoardPin(route.bucketKey, parsed, {
+                boardId: boardMeta.id,
+                boardName: boardMeta.name,
+                sectionName: sTitle,
+                sectionId: sId,
+                parentKey,
+                owner: route.username,
+                slug: route.sectionSlug,
+                pinCount: secTpl.expectedCount ?? secMeta?.pinCount ?? null,
+              });
+              return parsed.id;
+            }
+            return null;
+          },
+        });
+      }
+    } else {
+      res = await fetchBoardHierarchy(boardMeta, {
+        targetCard: 'board',
+        knownIds,
+        existingRootTpl: rootTpl || tpl,
+      });
+    }
 
     state.running = false;
-    const bucket = state.boardBuckets.get(route.bucketKey);
-    const count = bucket?.items.size || 0;
-    const expected = bucket?.expectedCount ?? detectBoardHeaderExpectedCount();
-    if (bucket && expected !== null && bucket.expectedCount === null) bucket.expectedCount = expected;
+    const allCurrentIds = new Set();
+    for (const b of getBoardBucketsForKey(route.bucketKey)) {
+      for (const id of b.items.keys()) allCurrentIds.add(id);
+    }
+    const count = allCurrentIds.size;
+    const curBucket = state.boardBuckets.get(route.bucketKey);
+    const parentBucket = state.boardBuckets.get(parentKey);
+    const expected = route.sectionSlug
+      ? (curBucket?.expectedCount ?? null)
+      : (curBucket?.expectedCount ?? parentBucket?.expectedCount ?? boardMeta.pinCount ?? detectBoardHeaderExpectedCount());
+    if (curBucket && expected !== null && curBucket.expectedCount === null) curBucket.expectedCount = expected;
 
     if (state.stopFlag) setStatus(t.stopped, 'warn', 'board');
     else if (!res.ok) setStatus(`Board: ${res.reason}`, res.tripped ? 'warn' : 'error', 'board');
-    else if (res.incrementalStopped) setStatus(t.bucketIncremental(tpl.boardName || route.boardName, res.addedNew || 0), 'success', 'board');
+    else if (res.incrementalStopped) setStatus(t.bucketIncremental(route.boardName, res.addedNew || 0), 'success', 'board');
     else {
-      const st = formatBoardDoneStatus(tpl.boardName || route.boardName, count, expected);
+      const st = formatBoardDoneStatus(route.boardName, count, expected);
       setStatus(st.msg, st.tone, 'board');
     }
     updateUI();
@@ -1934,39 +2720,11 @@
       } else {
         for (let idx = 0; idx < boards.length && !state.stopFlag; idx++) {
           const bm = boards[idx];
-          const bKey = makeBoardBucketKey(bm.owner, bm.slug);
-          let bTpl = state.boardTemplates.get(bKey);
-          if (!bTpl) {
-            bTpl = makeSyntheticBoardFeedTpl(bm);
-            state.boardTemplates.set(bKey, bTpl);
-          }
-          const r = await replayPinsTemplate(bTpl, {
+          const r = await fetchBoardHierarchy(bm, {
             targetCard: 'profile',
-            label: bm.name,
-            extraOptions: { filter_section_pins: false },
             knownIds,
-            isEmpty: () => (state.boardBuckets.get(bKey)?.items.size || 0) === 0,
-            statusFormatter: (page) => t.fetchingBoardOf(idx + 1, boards.length, bm.name, page),
-            onItem: (rawPin) => {
-              const parsed = parsePinObject(rawPin, {
-                boardName: bm.name,
-                boardId: bm.id,
-                fallbackOwner: bm.owner || state.username,
-              });
-              if (parsed) {
-                upsertBoardPin(bKey, parsed, {
-                  boardId: bm.id,
-                  boardName: bm.name,
-                  owner: bm.owner,
-                  slug: bm.slug,
-                  url: bm.url,
-                  pinCount: bm.pinCount,
-                  sectionCount: bm.sectionCount,
-                });
-                return parsed.id;
-              }
-              return null;
-            },
+            boardIdx: idx,
+            boardTotal: boards.length,
           });
           if (!r.ok) {
             lastErr = r;
@@ -2070,7 +2828,7 @@
         if (res.ok && res.hub_url) {
           setStatus(t.sentHub(postsArr.length), 'success', mode);
           updateUI();
-          window.open(res.hub_url, 'media_archiver_hub');
+          mmhTransport.openHub(res.hub_url, 'media_archiver_hub');
           return;
         }
       } catch (_) {}
@@ -2082,27 +2840,10 @@
       updateUI();
     };
 
-    if (typeof GM_xmlhttpRequest === 'function') {
-      GM_xmlhttpRequest({
-        method: 'POST',
-        url: HUB_API_URL,
-        headers: { 'Content-Type': 'application/json' },
-        data: JSON.stringify(payload),
-        timeout: 4000,
-        onload: (r) => (r.status >= 200 && r.status < 300 ? onSuccess(r.responseText) : onError()),
-        onerror: onError,
-        ontimeout: onError,
-      });
-    } else if (typeof origFetch === 'function') {
-      origFetch
-        .call(pageWin, HUB_API_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        })
-        .then((r) => (r.ok ? r.text().then(onSuccess) : onError()))
-        .catch(onError);
-    }
+    mmhTransport.postManifest(payload, HUB_API_URL, origFetch).then((r) => {
+      if (r && r.ok) onSuccess(r.text);
+      else onError();
+    });
   }
 
   function importManifestFile(file) {
@@ -2167,6 +2908,9 @@
       state.profilePins.clear();
       state.restoredKnownIds.clear();
       state.boardMetaByUrl.clear();
+      state.boardSectionsByBoardKey.clear();
+      state.boardSectionById.clear();
+      state.sectionsCheckedForKey.clear();
       state.boardTemplates.clear();
       state.boardsListTemplate = null;
       state.allPinsTemplate = null;
@@ -2208,6 +2952,7 @@
   let cardTrack = null;
 
   let boardMetaEl = null;
+  let boardGapNoteEl = null;
   let scopeCurBtn = null;
   let scopeAllBtn = null;
   let boardRunBtn = null;
@@ -2287,6 +3032,10 @@
     if (uiBox || typeof document === 'undefined' || !document.body) return;
     uiBox = document.createElement('div');
     uiBox.id = 'pin-archiver-panel';
+    if (mmhTransport.isPanelHidden()) uiBox.style.display = 'none';
+    mmhTransport.onPanelVisibility((hidden) => {
+      if (uiBox) uiBox.style.display = hidden ? 'none' : '';
+    });
     uiBox.style.cssText = [
       'position:fixed',
       'right:16px',
@@ -2414,8 +3163,11 @@
     chkIncBoardEl = cIncB.cb; lblIncBoardEl = cIncB.span; wrapIncBoardEl = cIncB.lbl;
     boardOptRow.append(cIncB.lbl);
 
+    boardGapNoteEl = document.createElement('div');
+    boardGapNoteEl.style.cssText = 'display:none;font-size:10.5px;color:#cbd5e1;line-height:1.4;padding:5px 7px;border-radius:6px;background:rgba(148,163,184,0.12);border:1px solid rgba(148,163,184,0.28);';
+
     btnRowBoard.append(boardRunBtn, boardHubBtn);
-    cardBoard.append(boardMetaEl, scopeRow, boardOptRow, btnRowBoard);
+    cardBoard.append(boardMetaEl, scopeRow, boardOptRow, btnRowBoard, boardGapNoteEl);
 
     // Card 2: Profile (Unorganized / All Pins + All Boards + Created)
     const cardProfile = document.createElement('div');
@@ -2672,6 +3424,26 @@
       state.adsFilteredCount
     );
 
+    if (boardGapNoteEl) {
+      const matchedBuckets = route.bucketKey ? getBoardBucketsForKey(route.bucketKey) : [];
+      const curBucket = route.bucketKey ? state.boardBuckets.get(route.bucketKey) : null;
+      const parentBucket = route.parentBucketKey ? state.boardBuckets.get(route.parentBucketKey) : null;
+      const normPath = route.username && route.boardSlug ? normalizeBoardPath(route.username, route.boardSlug) : '';
+      const learnedMeta = normPath ? state.boardMetaByUrl.get(normPath) : null;
+      const curExpected = route.sectionSlug
+        ? (curBucket?.expectedCount ?? null)
+        : (curBucket?.expectedCount ?? parentBucket?.expectedCount ?? learnedMeta?.pinCount ?? null);
+      const curGot = curBoardItems.size;
+      const boardDone = !!curBoardTpl && !curBoardTpl.hasNextPage && !state.running;
+      if (onBoard && boardDone && typeof curExpected === 'number' && curExpected > 0 && curGot !== curExpected) {
+        const diff = Math.abs(curExpected - curGot);
+        boardGapNoteEl.textContent = `ℹ ${t.bucketGap(curBucket?.name || route.boardName, curGot, curExpected, diff)}`;
+        boardGapNoteEl.style.display = 'block';
+      } else {
+        boardGapNoteEl.style.display = 'none';
+      }
+    }
+
     langBtn.textContent = state.lang === 'zh' ? 'EN' : '中文';
     langBtn.title = t.toggleLangTitle;
     minBtn.title = t.collapseTitle;
@@ -2747,6 +3519,12 @@
       isPromotedPin,
       parsePinObject,
       processCapturedResource,
+      learnBoardsFromItems,
+      learnSectionsFromItems,
+      getBoardBucketsForKey,
+      replayPinsTemplate,
+      startBoardFetch,
+      startProfileFetch,
       buildBookmarkedResourceUrl,
       buildBookmarkedRequest,
       buildManifestPayload,

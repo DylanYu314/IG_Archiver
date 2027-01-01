@@ -87,6 +87,41 @@ const zhKeys = Object.keys(I18N.zh).sort();
 const enKeys = Object.keys(I18N.en).sort();
 assert.deepEqual(zhKeys, enKeys, 'I18N zh/en keys must match');
 
+// 1b. Promoted & who-to-follow entries must be skipped so tail pages don't trigger infinite pagination
+const promoResp = {
+  data: {
+    user: {
+      result: {
+        timeline_v2: {
+          timeline: {
+            instructions: [
+              {
+                entries: [
+                  {
+                    entryId: 'promoted-tweet-99999',
+                    content: { itemContent: { promotedMetadata: { impressionId: 'ad1' }, tweet_results: { result: { rest_id: '99999' } } } },
+                  },
+                  {
+                    entryId: 'who-to-follow-123',
+                    content: { items: [{ item: { itemContent: { tweet_results: { result: { rest_id: '88888' } } } } }] },
+                  },
+                  {
+                    entryId: 'cursor-bottom-1',
+                    content: { cursorType: 'Bottom', value: 'CURSOR_TAIL_1' },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    },
+  },
+};
+const promoExtracted = extractTimelineEntries(promoResp);
+assert.equal(promoExtracted.tweets.length, 0, 'Promoted and who-to-follow entries must be ignored');
+assert.equal(promoExtracted.bottomCursor, 'CURSOR_TAIL_1');
+
 // 2. Route parsing
 assert.equal(parseXRoute('/alice').pageType, 'profile');
 assert.equal(parseXRoute('/alice').username, 'alice');

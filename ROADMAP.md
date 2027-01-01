@@ -6,16 +6,17 @@ Every milestone is **usable on its own**. Work done in earlier milestones carrie
 
 ---
 
-## 🎯 Target Architecture (Final Vision)
+## 🎯 Target Architecture (Three-Track Product Design)
 
-Instead of embedding a brand-new browser inside a desktop app (which forces re-login and raises anti-bot friction), the project splits cleanly into two halves:
+Capture always stays inside the user's real, logged-in browser (lowest anti-bot risk, zero cookies uploaded). After capture, **one single-source codebase serves three distinct user groups cleanly**:
 
-| Component | Replaces Old Steps | Responsibility |
-| :--- | :--- | :--- |
-| **Minimal Browser Extension** *(Userscripts during M0–M3 → MV3 Extension in M4)* | **Steps 2–5** *(Tampermonkey setup, script pasting, manual JSON export)* | Runs inside the user's real, logged-in browser (lowest risk of login walls/CAPTCHAs). Handles passive capture, paginated fetching, 429 cooldowns, and one-click **Send to Hub**. |
-| **Local Control Hub / Desktop App** | **Steps 6–9** *(Picker import/re-export, CLI commands, reading README)* | Hosts the visual Picker (with per-slide carousel, category & repost filtering), exposes options as simple toggles, runs CDN / `yt-dlp` / `ffmpeg` / document exporters, persists background jobs across reloads, and provides live logs, diagnostics, and 1-click retry. |
+| User Group | Recommended Mode | Requirements | Experience & Capabilities |
+| :--- | :--- | :--- | :--- |
+| **Everyday Users** *(Store Primary)* | **Pure MV3 Browser Extension** *(Edge / Firefox / Chrome Store)* | **Zero extra installs** (no `start.bat`, no Python, no Desktop App) | Built-in visual Picker (`picker.html`) + native `chrome.downloads` queued multi-folder downloads + Pixiv `declarativeNetRequest` zero-proxy Referer + pure-JS Markdown/HTML exporters + extension `IndexedDB` incremental dedup. Automatically upgrades if Desktop App is detected running. |
+| **Power Users** | **Tauri v2 Desktop App** + MV3 Extension | One-click OS installer (bundled Python sidecar + in-app `yt-dlp`/`ffmpeg` setup) | Zero terminal window, system-tray background downloads, custom archive folder, disk-truth scanning, 1080p `yt-dlp` Reels/livestreams, and `ffmpeg` Pixiv Ugoira→MP4 conversion. |
+| **Developers / Maintainers** | **`start.bat` / `start.sh` + Tampermonkey Userscripts** | Python 3.10+ & Tampermonkey | **100% preserved with zero regression.** Standalone `userscript/*.user.js` generated from the exact same `src/platforms/*.core.js` source. |
 
-**How they talk:** Clicking **Send to Hub** posts the manifest to a local-only endpoint (`127.0.0.1:18765`). **Offline JSON import/export remains as a permanent fallback.**
+**Smart Auto-Switching:** Clicking **Send to Hub / Open Picker** in the MV3 extension probes `127.0.0.1:18765` (350ms): if the Desktop App or `start.bat` is online, it routes there for full power; otherwise it seamlessly opens the extension's built-in `picker.html` with zero errors. **Offline JSON import/export remains as a permanent fallback.**
 
 ---
 
@@ -32,7 +33,8 @@ Instead of embedding a brand-new browser inside a desktop app (which forces re-l
 | **M3.3 — Pinterest Archiver** | ✅ Done | `pinterest-archiver.user.js` + `pinterest_download.py` (two-card `Current Board` ↔ `Profile` UI, GET/POST `/resource/*` sniffing & bookmark replay, `originals` HD extraction, MP4/HLS Video Pins & Story/Carousel Pins, accurate ad filtering, transparent count audit, per-board folders & `pins.md`) + `serve.py` regional Pinterest CORS | Complete 3-platform M3 suite (Instagram + X + Pinterest) inside one unified Local Control Hub |
 | **M3.4 — Incremental Archiving (All Platforms)** | ✅ Done | `serve.py` read-only disk-truth ID scanner (`GET /api/known-ids`, `POST /api/local-status`) + Hub **`✓ On Disk`** badge, **`New Only`** filter & **`Uncheck On-Disk`** button + opt-in **`New only` (incremental stop)** toggle across all platforms | Return months later with zero saved JSON: scan local folders automatically, stop paging once old items are reached, and pick only newly added content |
 | **M3.5 — Pixiv Archiver** | ✅ Done | `pixiv-archiver.user.js v1.0.0` (two-card `Artist Works` ↔ `Bookmarks` UI: Illust/Manga/Ugoira/Novel/Collections, Public `rest=show` & Private `rest=hide`, Bookmark Tags, Deleted/Masked tracking, Incremental mode) + `pixiv_download.py` (HD originals with Referer, Ugoira→MP4/GIF via `ffmpeg`, offline Novel HTML+MD reader, interactive tag-filtering `gallery.html`, incremental `archive_meta.json` preserving `ai_tags`, `works.md` & `deleted_works.md`) + `serve.py v3.4` `/api/pixiv-img` strict local preview proxy | Full 4-platform M3 archiving suite (Instagram + X + Pinterest + Pixiv) inside one local Control Hub |
-| **M4 — Desktop App + Store Extension** | 🚧 **Next** | Package the Hub into a lightweight desktop app (**Tauri**) + wrap capture modules into a minimal **MV3 browser extension** published on official extension stores (**Edge Add-ons**, **Firefox AMO**, **Chrome Web Store**) while keeping **GitHub open-source** | **Zero Tampermonkey, zero terminal, store auto-updates, real browser login state** |
+| **M4.0–M4.3 — Single-Source Core, MV3 Shell, Tauri Desktop & CI** | ✅ Done | Single-source `src/platforms/` + `scripts/build.mjs` (generating both `userscript/*.user.js` and Chromium/Firefox MV3 extensions) + `serve.py v3.5` (`--data-dir`, managed `yt-dlp`/`ffmpeg`, desktop focus) + **Tauri v2 Desktop App** (`desktop/` + `hub_sidecar.py`) + AMO reproducible packager & GitHub Actions dual release CI | Developers keep `start.bat` + Tampermonkey intact; power users get Tauri desktop packaging & CI installers |
+| **M4.4 — Pure MV3 Extension Standalone Mode** | ✅ Done | Bundled CSP-compliant `picker.html` + `picker.js` inside MV3 extension + Extension `IndexedDB` manifest/dedup store (`ext-store.js`) + smart auto-fallback (Desktop/Hub online → enhanced mode; offline → standalone mode) + `chrome.downloads` concurrent multi-folder downloader (`ext-downloader.js`) + Pixiv `declarativeNetRequest` zero-proxy Referer (`rules/pixiv_referer.json`) + pure-JS MD/HTML offline exporters (`ext-exporters.js`). Verified with 45/45 automated tests passing. See [docs/M4_PLAN.md](docs/M4_PLAN.md) | **Everyday users install ONE browser extension and immediately capture, pick, and download with zero `start.bat`, zero Python, and zero desktop app** |
 
 ---
 

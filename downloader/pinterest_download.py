@@ -151,13 +151,28 @@ def get_pin_id(post: dict) -> str:
     return str(post.get("shortcode") or post.get("id") or "").strip()
 
 
-def get_pin_board(post: dict) -> str:
-    return str(
+def get_pin_board_path(post: dict) -> list[str]:
+    """Return nested folder hierarchy segments (e.g. [Board, Section]) for a Pin."""
+    bp = post.get("board_path")
+    if isinstance(bp, list):
+        segs = [str(s or "").strip() for s in bp if str(s or "").strip()]
+        if segs:
+            return segs
+    bname = str(
         post.get("board_name")
         or post.get("collection_name")
         or (post.get("collections")[0] if isinstance(post.get("collections"), list) and post.get("collections") else "")
         or ""
     ).strip()
+    sname = str(post.get("section_name") or "").strip()
+    if bname and sname:
+        return [bname, sname]
+    return [bname] if bname else []
+
+
+def get_pin_board(post: dict) -> str:
+    segs = get_pin_board_path(post)
+    return " / ".join(segs)
 
 
 def get_pin_url(post: dict) -> str:
@@ -239,12 +254,15 @@ def build_tasks(
         if only_codes and pid not in only_codes:
             continue
 
-        board_name = get_pin_board(post)
-        dest_dir = (
-            out_root / sanitize_folder_name(board_name, fallback="unsorted")
-            if split_folders
-            else out_root
-        )
+        board_path_segs = get_pin_board_path(post)
+        board_name = " / ".join(board_path_segs)
+        if split_folders:
+            if board_path_segs:
+                dest_dir = out_root.joinpath(*(sanitize_folder_name(seg, fallback="unsorted") for seg in board_path_segs))
+            else:
+                dest_dir = out_root / "unsorted"
+        else:
+            dest_dir = out_root
         prefix = format_date_prefix(post.get("taken_at"), pid)
         media = post.get("media") or []
         picked_media = [
@@ -473,19 +491,66 @@ def run_hls_queue(hls_tasks: list[dict], force: bool, tr: dict) -> tuple[int, in
 def write_pins_markdown(out_root: Path, username: str, selected_posts: list[dict]) -> Path:
     out_root.mkdir(parents=True, exist_ok=True)
     md_path = out_root / "pins.md"
+    idx_path = out_root / ".mmh_archive_index.json"
+
+    # Incrementally merge previous runs in the same folder so pins.md never loses earlier batches.
+    merged_by_id: dict[str, dict] = {}
+    if idx_path.is_file():
+        try:
+            old_idx = json.loads(idx_path.read_text(encoding="utf-8"))
+            for old_ent in old_idx.get("entries") or []:
+                if isinstance(old_ent, dict) and old_ent.get("id") and isinstance(old_ent.get("post"), dict):
+                    merged_by_id[str(old_ent["id"])] = old_ent
+        except Exception:
+            pass
+
+    for entry in selected_posts:
+        pid = str(entry["id"])
+        rels: list[str] = []
+        for dest_dir, stem, mtype in entry["file_stems"]:
+            found = existing_file_for_stem(dest_dir, stem, mtype)
+            if found is not None:
+                rels.append(found.relative_to(out_root).as_posix())
+        prev_rels = merged_by_id.get(pid, {}).get("file_rels") or []
+        merged_rels = list(dict.fromkeys([r for r in prev_rels if (out_root / r).is_file()] + rels))
+        merged_by_id[pid] = {
+            "id": pid,
+            "board": entry["board"],
+            "post": entry["post"],
+            "file_rels": merged_rels,
+        }
+
+    all_entries = list(merged_by_id.values())
+    try:
+        idx_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "platform": "pinterest",
+                    "username": username,
+                    "entries": all_entries,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
     lines = [
         f"# Pinterest Archive — @{username}",
         "",
-        f"Exported: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} · Total Pins: {len(selected_posts)}",
+        f"Exported: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} · Total Pins: {len(all_entries)}",
         "",
     ]
 
-    for entry in selected_posts:
+    for entry in all_entries:
         post = entry["post"]
         pid = entry["id"]
         title = str(post.get("title") or "").strip()
         desc = str(post.get("text") or post.get("caption") or "").strip()
-        board = entry["board"]
+        board = entry.get("board") or ""
         pin_url = get_pin_url(post)
         src_url = str(post.get("source_url") or "").strip()
         owner = str(post.get("original_author") or post.get("owner_username") or "").strip()
@@ -504,12 +569,11 @@ def write_pins_markdown(out_root: Path, username: str, selected_posts: list[dict
             lines.append(f"- **Source**: [{src_url}]({src_url})")
 
         local_links: list[str] = []
-        for dest_dir, stem, mtype in entry["file_stems"]:
-            found = existing_file_for_stem(dest_dir, stem, mtype)
-            if found is not None:
-                rel = found.relative_to(out_root).as_posix()
+        for rel in entry.get("file_rels") or []:
+            fpath = out_root / rel
+            if fpath.is_file():
                 encoded = urllib.parse.quote(rel, safe="/")
-                local_links.append(f"[{found.name}](./{encoded})")
+                local_links.append(f"[{fpath.name}](./{encoded})")
         if local_links:
             lines.append(f"- **Files**: {', '.join(local_links)}")
 
