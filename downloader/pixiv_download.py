@@ -38,6 +38,23 @@ import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+
+try:
+    from archive_helpers import (
+        apply_post_mtime,
+        load_account_ledger,
+        record_account_ledger,
+        resolve_ledger_file,
+        sync_smart_ledger_copy,
+    )
+except ImportError:
+    from downloader.archive_helpers import (
+        apply_post_mtime,
+        load_account_ledger,
+        record_account_ledger,
+        resolve_ledger_file,
+        sync_smart_ledger_copy,
+    )
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -344,12 +361,14 @@ def download_image_task(task: dict, force: bool) -> dict:
     if not force:
         existing = existing_file_for_stems(dest_dir, [stem, *alt_stems], IMAGE_EXTS)
         if existing is not None:
+            apply_post_mtime(existing, task.get("taken_at"))
             return {"status": "skip", "name": existing.name, "code": task["code"], "error_tag": None}
 
     ext = guess_image_ext(task["url"])
     dest = dest_dir / f"{stem}{ext}"
     ok, msg, tag = download_binary(task["url"], dest)
     if ok:
+        apply_post_mtime(dest, task.get("taken_at"))
         return {"status": "ok", "name": dest.name, "code": task["code"], "error_tag": None}
     return {"status": "err", "name": dest.name, "code": task["code"], "msg": msg, "error_tag": tag}
 
@@ -369,6 +388,7 @@ def process_ugoira_task(task: dict, ugoira_format: str, force: bool, tr: dict) -
     if not force:
         existing = existing_file_for_stems(dest_dir, [stem, *alt_stems], (target_ext,))
         if existing is not None:
+            apply_post_mtime(existing, task.get("taken_at"))
             return {"status": "skip", "name": existing.name, "code": code, "error_tag": None}
 
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -381,6 +401,7 @@ def process_ugoira_task(task: dict, ugoira_format: str, force: bool, tr: dict) -
 
         if eff_fmt == "zip":
             shutil.copy2(zip_path, target_file)
+            apply_post_mtime(target_file, task.get("taken_at"))
             if frames:
                 (dest_dir / f"{stem}_frames.json").write_text(
                     json.dumps(frames, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -461,6 +482,7 @@ def process_ugoira_task(task: dict, ugoira_format: str, force: bool, tr: dict) -
         try:
             shutil.copy2(tmp_out, part_dest)
             os.replace(part_dest, target_file)
+            apply_post_mtime(target_file, task.get("taken_at"))
         finally:
             if part_dest.exists():
                 try:
@@ -943,6 +965,7 @@ def write_archive_meta_and_gallery(
     <div class="row">
       <span class="title">🎨 Pixiv — {html.escape(username)}</span>
       <div id="tabs" class="row"></div>
+      <select id="authorSel"></select>
       <select id="bmTagSel"></select>
       <select id="fltSel"></select>
       <select id="sortSel"></select>
@@ -977,8 +1000,8 @@ def write_archive_meta_and_gallery(
     const I18N = {{
       zh: {{
         all: '全部', illust: '插画', manga: '漫画', ugoira: '动图', novel: '小说',
-        bmAll: '全部收藏标签', fAll: '所有状态', fPub: '仅公开', fPriv: '仅非公开', fR18: '仅 R-18', fSfw: '仅全年龄', fNoAi: '排除 AI',
-        sOrder: '按收藏/默认序', sNew: '最新发布优先', sOld: '最早发布优先',
+        bmAll: '全部收藏标签', authorAll: '全部作者', fAll: '所有状态', fPub: '仅公开', fPriv: '仅非公开', fR18: '仅 R-18', fSfw: '仅全年龄', fNoAi: '排除 AI',
+        sOrder: '按收藏/默认序', sNew: '最新发布优先', sOld: '最早发布优先', sAuthor: '按作者归类（作者内新→旧）',
         searchPh: '搜索标题 / 作者 / ID / 标签...',
         clearTags: (n) => `清除已选标签 (${{n}})`,
         stats: (v, t) => `显示 ${{v}} / 共 ${{t}} 件`,
@@ -987,8 +1010,8 @@ def write_archive_meta_and_gallery(
       }},
       en: {{
         all: 'All', illust: 'Illusts', manga: 'Manga', ugoira: 'Ugoira', novel: 'Novels',
-        bmAll: 'All bookmark tags', fAll: 'All items', fPub: 'Public only', fPriv: 'Private only', fR18: 'R-18 only', fSfw: 'SFW only', fNoAi: 'Hide AI',
-        sOrder: 'Bookmark / Default order', sNew: 'Newest created', sOld: 'Oldest created',
+        bmAll: 'All bookmark tags', authorAll: 'All authors', fAll: 'All items', fPub: 'Public only', fPriv: 'Private only', fR18: 'R-18 only', fSfw: 'SFW only', fNoAi: 'Hide AI',
+        sOrder: 'Bookmark / Default order', sNew: 'Newest created', sOld: 'Oldest created', sAuthor: 'By Author (newest first)',
         searchPh: 'Search title / author / ID / #tag...',
         clearTags: (n) => `Clear tags (${{n}})`,
         stats: (v, t) => `Showing ${{v}} / ${{t}} works`,
@@ -1000,6 +1023,7 @@ def write_archive_meta_and_gallery(
     const state = {{
       lang: {json.dumps(init_lang)},
       tab: 'all',
+      author: '',
       bmTag: '',
       flt: 'all',
       sort: 'order',
@@ -1061,9 +1085,24 @@ def write_archive_meta_and_gallery(
       }}
       fltSel.value = state.flt;
 
+      const authors = new Map();
+      for (const it of ARCHIVE.items) if (it.author) authors.set(it.author, (authors.get(it.author) || 0) + 1);
+      const aSel = $('#authorSel');
+      aSel.innerHTML = '';
+      const ao0 = document.createElement('option');
+      ao0.value = ''; ao0.textContent = `${{t.authorAll}} (${{authors.size}})`;
+      aSel.appendChild(ao0);
+      for (const a of Array.from(authors.keys()).sort((x, y) => x.localeCompare(y))) {{
+        const o = document.createElement('option');
+        o.value = a; o.textContent = `${{a}} (${{authors.get(a)}})`;
+        aSel.appendChild(o);
+      }}
+      aSel.value = state.author;
+      aSel.style.display = authors.size > 0 ? 'inline-block' : 'none';
+
       const sortSel = $('#sortSel');
       sortSel.innerHTML = '';
-      for (const [v, k] of [['order', 'sOrder'], ['new', 'sNew'], ['old', 'sOld']]) {{
+      for (const [v, k] of [['order', 'sOrder'], ['new', 'sNew'], ['old', 'sOld'], ['author', 'sAuthor']]) {{
         const o = document.createElement('option');
         o.value = v; o.textContent = t[k];
         sortSel.appendChild(o);
@@ -1101,6 +1140,7 @@ def write_archive_meta_and_gallery(
       const q = state.search.trim().toLowerCase();
       const out = ARCHIVE.items.filter((it) => {{
         if (state.tab !== 'all' && it.category !== state.tab) return false;
+        if (state.author && it.author !== state.author) return false;
         if (state.bmTag && !(it.bookmark_tags || []).includes(state.bmTag)) return false;
         if (state.flt === 'pub' && it.bookmark_private) return false;
         if (state.flt === 'priv' && !it.bookmark_private) return false;
@@ -1119,6 +1159,7 @@ def write_archive_meta_and_gallery(
       }});
       if (state.sort === 'new') out.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
       else if (state.sort === 'old') out.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+      else if (state.sort === 'author') out.sort((a, b) => String(a.author || '').localeCompare(String(b.author || '')) || (b.created_at || 0) - (a.created_at || 0));
       return out;
     }}
 
@@ -1263,6 +1304,7 @@ def write_archive_meta_and_gallery(
       grid.appendChild(frag);
     }}
 
+    $('#authorSel').onchange = (e) => {{ state.author = e.target.value; render(); }};
     $('#bmTagSel').onchange = (e) => {{ state.bmTag = e.target.value; render(); }};
     $('#fltSel').onchange = (e) => {{ state.flt = e.target.value; render(); }};
     $('#sortSel').onchange = (e) => {{ state.sort = e.target.value; render(); }};
@@ -1378,6 +1420,7 @@ def build_tasks(
                 "dest_dir": dest_dir,
                 "stem": stem,
                 "alt_stems": alt_stems,
+                "taken_at": post.get("taken_at"),
             })
             work_records.append({
                 "post": post,
@@ -1405,6 +1448,7 @@ def build_tasks(
                 "dest_dir": dest_dir,
                 "stem": stem,
                 "alt_stems": alts,
+                "taken_at": post.get("taken_at"),
             })
         work_records.append({
             "post": post,
@@ -1438,6 +1482,8 @@ def main(argv=None) -> int:
     ap.add_argument("--force", action="store_true", help=tr["arg_force"])
     ap.add_argument("--only-codes", default="", help=tr["arg_only_codes"])
     ap.add_argument("--out-dir", default="", help=tr["arg_out_dir"])
+    ap.add_argument("--use-ledger", action="store_true", help="Skip IDs already in archive ledger JSON")
+    ap.add_argument("--ledger-file", default="", help="Optional custom archive ledger JSON file")
     ap.add_argument("--lang", choices=("zh", "en"), default=lang, help=tr["arg_lang"])
     args = ap.parse_args(raw_argv)
 
@@ -1471,20 +1517,42 @@ def main(argv=None) -> int:
         flush=True,
     )
 
+    ledger_path = resolve_ledger_file(args.ledger_file, BASE_DIR, out_root, "pixiv", username)
+    ledger_ids, _ = load_account_ledger(ledger_path) if (args.use_ledger and not args.force) else (set(), set())
+    ledger_i_skip = 0
+    ledger_u_skip = 0
+    if args.use_ledger and not args.force and ledger_ids:
+        kept_i = []
+        for t in image_tasks:
+            if t["code"] in ledger_ids and existing_file_for_stems(t["dest_dir"], [t["stem"], *(t.get("alt_stems") or [])], IMAGE_EXTS) is None:
+                ledger_i_skip += 1
+            else:
+                kept_i.append(t)
+        image_tasks = kept_i
+
+        eff_ext_chk = f".{args.ugoira_format}" if (args.ugoira_format == "zip" or shutil.which("ffmpeg")) else ".zip"
+        kept_u = []
+        for t in ugoira_tasks:
+            if t["code"] in ledger_ids and existing_file_for_stems(t["dest_dir"], [t["stem"], *(t.get("alt_stems") or [])], (eff_ext_chk,)) is None:
+                ledger_u_skip += 1
+            else:
+                kept_u.append(t)
+        ugoira_tasks = kept_u
+
     if args.dry_run:
         ip = sum(
             1
             for t in image_tasks
             if args.force or existing_file_for_stems(t["dest_dir"], [t["stem"], *(t.get("alt_stems") or [])], IMAGE_EXTS) is None
         )
-        ie = len(image_tasks) - ip
+        ie = len(image_tasks) - ip + ledger_i_skip
         eff_ext = f".{args.ugoira_format}" if (args.ugoira_format == "zip" or shutil.which("ffmpeg")) else ".zip"
         up = sum(
             1
             for t in ugoira_tasks
             if args.force or existing_file_for_stems(t["dest_dir"], [t["stem"], *(t.get("alt_stems") or [])], (eff_ext,)) is None
         )
-        ue = len(ugoira_tasks) - up
+        ue = len(ugoira_tasks) - up + ledger_u_skip
         print(tr["dry_run_summary"].format(ip=ip, ie=ie, up=up, ue=ue, np=len(novel_jobs)), flush=True)
         emit_hub_summary(
             {
@@ -1494,7 +1562,7 @@ def main(argv=None) -> int:
                 "failed": 0,
                 "remaining": 0,
                 "pending": ip + up + len(novel_jobs),
-                "total": len(image_tasks) + len(ugoira_tasks) + len(novel_jobs),
+                "total": len(image_tasks) + len(ugoira_tasks) + len(novel_jobs) + ledger_i_skip + ledger_u_skip,
                 "failed_codes": [],
                 "error_tags": [],
             }
@@ -1502,10 +1570,11 @@ def main(argv=None) -> int:
         return 0
 
     ok_cnt = 0
-    skip_cnt = 0
+    skip_cnt = ledger_i_skip + ledger_u_skip
     err_cnt = 0
     failed_items: list[tuple[str, str]] = []
     error_tags: set[str] = set()
+    succeeded_codes: set[str] = set()
 
     # 1. Download images (illusts, manga pages, novel covers & inline assets)
     if image_tasks:
@@ -1517,9 +1586,11 @@ def main(argv=None) -> int:
                 res = fut.result()
                 if res["status"] == "ok":
                     ok_cnt += 1
+                    succeeded_codes.add(res["code"])
                     print(tr["cdn_ok"].format(name=res["name"]), flush=True)
                 elif res["status"] == "skip":
                     skip_cnt += 1
+                    succeeded_codes.add(res["code"])
                 else:
                     err_cnt += 1
                     failed_items.append((res["code"], res.get("msg") or "error"))
@@ -1534,9 +1605,11 @@ def main(argv=None) -> int:
             res = process_ugoira_task(t, args.ugoira_format, args.force, tr)
             if res["status"] == "ok":
                 ok_cnt += 1
+                succeeded_codes.add(res["code"])
                 print(tr["ugoira_ok"].format(name=res["name"]), flush=True)
             elif res["status"] == "skip":
                 skip_cnt += 1
+                succeeded_codes.add(res["code"])
             else:
                 err_cnt += 1
                 failed_items.append((res["code"], res.get("msg") or "error"))
@@ -1559,7 +1632,12 @@ def main(argv=None) -> int:
                 inline_map[eid] = f"./assets/{urllib.parse.quote(inf.name)}"
         files = write_novel_archive(nj["novel_dir"], nj["post"], cover_rel, inline_map)
         novels_written += 1
+        succeeded_codes.add(nj["code"])
         print(tr["novel_ok"].format(folder=nj["novel_dir"].name, files=", ".join(files)), flush=True)
+
+    if succeeded_codes:
+        record_account_ledger(ledger_path, "pixiv", username, succeeded_codes)
+        sync_smart_ledger_copy(ledger_path, out_root, "pixiv", username, manifest_path)
 
     # 4. Write works.md index, archive_meta.json, gallery.html & deleted_works.md report
     if args.save_metadata and work_records:

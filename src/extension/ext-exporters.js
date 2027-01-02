@@ -9,15 +9,107 @@
   'use strict';
 
   function sanitizeSegment(raw, fallback = 'untitled', maxLen = 72) {
-    const cleaned = String(raw || '')
-      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    let cleaned = String(raw || '')
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '')
+      .replace(/[<>:"/\\|?*\x00-\x1f\x7f~]/g, '_')
       .replace(/\s+/g, ' ')
       .trim()
       .replace(/^\.+|\.+$/g, '')
       .slice(0, maxLen)
+      .trim()
+      .replace(/^\.+|\.+$/g, '')
       .trim();
     if (!cleaned || cleaned === '.' || cleaned === '..') return fallback;
+    if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i.test(cleaned)) {
+      cleaned = `_${cleaned}`;
+    }
     return cleaned;
+  }
+
+  function sanitizeLedgerSlug(raw, maxLen = 36) {
+    return String(raw || '')
+      .trim()
+      .replace(/[<>:"/\\|?*\x00-\x1f\s]+/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^[ ._]+|[ ._]+$/g, '')
+      .slice(0, maxLen)
+      .replace(/^[ ._]+|[ ._]+$/g, '');
+  }
+
+  function buildSmartLedgerFilename(platform, manifest) {
+    const rawPlat = String(platform || manifest?.platform || 'instagram').trim().toLowerCase();
+    const plat = rawPlat === 'ig' ? 'instagram' : rawPlat === 'twitter' ? 'x' : rawPlat === 'pin' ? 'pinterest' : rawPlat;
+    const shortPlat = plat === 'instagram' ? 'ig' : plat;
+    const user = String(manifest?.username || `${shortPlat}_user`);
+    const safeUser = sanitizeLedgerSlug(user, 32) || `${shortPlat}_user`;
+    const mode = String(manifest?.archive_mode || '').trim().toLowerCase();
+    const posts = Array.isArray(manifest?.posts) ? manifest.posts : [];
+
+    if (plat === 'instagram') {
+      const isSaved =
+        mode === 'saved' ||
+        (posts.length > 0 &&
+          posts.every((p) => {
+            const s = Array.isArray(p?.sources) ? p.sources : [];
+            return s.includes('saved') && !s.includes('post') && !s.includes('reel');
+          }));
+      if (isSaved) {
+        const cols = Array.from(new Set(posts.map((p) => String(p?.collection_name || '').trim()).filter(Boolean)));
+        if (cols.length === 1) {
+          const cs = sanitizeLedgerSlug(cols[0], 32);
+          if (cs) return `ig_${safeUser}_saved_${cs}_ledger.json`;
+        }
+        return `ig_${safeUser}_saved_ledger.json`;
+      }
+      return `ig_${safeUser}_ledger.json`;
+    }
+
+    if (plat === 'x') {
+      if (mode === 'likes') {
+        return ['likes', 'x_likes'].includes(safeUser.toLowerCase()) ? 'x_likes_ledger.json' : `x_${safeUser}_likes_ledger.json`;
+      }
+      if (mode === 'bookmarks' || mode === 'bookmark' || mode === 'saved') {
+        const cols = Array.from(
+          new Set(
+            posts
+              .map((p) => String(p?.collection_name || p?.folder_name || '').trim())
+              .filter((c) => c && c.toLowerCase() !== 'all_bookmarks')
+          )
+        );
+        if (cols.length === 1) {
+          const cs = sanitizeLedgerSlug(cols[0], 32);
+          if (cs) return `x_bookmarks_${cs}_ledger.json`;
+        }
+        return ['bookmarks', 'all_bookmarks'].includes(safeUser.toLowerCase())
+          ? 'x_bookmarks_ledger.json'
+          : `x_${safeUser}_bookmarks_ledger.json`;
+      }
+      return `x_${safeUser}_ledger.json`;
+    }
+
+    if (plat === 'pinterest') {
+      const boards = new Set();
+      for (const p of posts) {
+        const bp = Array.isArray(p?.board_path) && p.board_path.length > 0
+          ? p.board_path.join('_')
+          : String(p?.board_name || p?.collection_name || '');
+        if (bp.trim()) boards.add(bp.trim());
+      }
+      if (boards.size === 1) {
+        const bs = sanitizeLedgerSlug(Array.from(boards)[0], 36);
+        if (bs) return `pinterest_${safeUser}_${bs}_ledger.json`;
+      }
+      return `pinterest_${safeUser}_ledger.json`;
+    }
+
+    if (plat === 'pixiv') {
+      if (mode === 'bookmarks' || safeUser.toLowerCase() === 'bookmarks') {
+        return safeUser.toLowerCase() === 'bookmarks' ? 'pixiv_bookmarks_ledger.json' : `pixiv_${safeUser}_bookmarks_ledger.json`;
+      }
+      return `pixiv_${safeUser}_ledger.json`;
+    }
+
+    return `${shortPlat}_${safeUser}_ledger.json`;
   }
 
   function formatUtcDate(ts) {
@@ -132,6 +224,133 @@
     return joined.startsWith('..') ? encodeRelPath(joined) : `./${encodeRelPath(joined)}`;
   }
 
+  function renderSimpleGalleryHtml(platform, account, items, lang = 'en') {
+    const initLang = lang === 'zh' ? 'zh' : 'en';
+    const titlePrefix = platform === 'instagram' ? '📷 Instagram' : '📌 Pinterest';
+    const safeJson = JSON.stringify({ platform, account, items }).replace(/</g, '\\u003c');
+    return `<!doctype html>
+<html lang="${initLang}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>${escHtml(titlePrefix)} — ${escHtml(account)}</title>
+<style>
+  :root{--bg:#0b1120;--panel:#0f172a;--card:#111827;--text:#e2e8f0;--muted:#94a3b8;--border:#1e293b;--accent:#0284c7}
+  body.light{--bg:#f1f5f9;--panel:#ffffff;--card:#ffffff;--text:#0f172a;--muted:#64748b;--border:#cbd5e1;--accent:#0284c7}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans SC",sans-serif}
+  header{position:sticky;top:0;z-index:20;background:var(--panel);border-bottom:1px solid var(--border);padding:10px 16px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+  header h1{margin:0;font-size:15.5px;margin-right:auto}
+  button,select,input[type="search"]{background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:5px 10px;font-size:12.5px;cursor:pointer}
+  input[type="search"]{cursor:text;min-width:165px}button.active{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .stats{font-size:12px;color:var(--muted)}
+  main.grid{max-width:1360px;margin:16px auto;padding:0 16px 40px;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:13px}
+  main.list{max-width:820px;margin:16px auto;padding:0 16px 40px;display:flex;flex-direction:column;gap:14px}
+  .tile{background:var(--card);border:1px solid var(--border);border-radius:11px;overflow:hidden;display:flex;flex-direction:column;transition:border-color .14s}.tile:hover{border-color:var(--accent)}
+  .thumb{position:relative;aspect-ratio:1/1;background:#020617;cursor:pointer;overflow:hidden}
+  main.list .thumb{aspect-ratio:auto;max-height:70vh;display:flex;justify-content:center}
+  .thumb img,.thumb video{width:100%;height:100%;object-fit:cover;display:block}
+  main.list .thumb img,main.list .thumb video{width:auto;max-width:100%;max-height:68vh;object-fit:contain}
+  .badges{position:absolute;top:7px;right:7px;display:flex;gap:4px}.badge{background:rgba(0,0,0,.78);color:#fff;font-size:10.5px;font-weight:600;padding:2px 6px;border-radius:5px}
+  .meta{padding:9px 11px;display:flex;flex-direction:column;gap:4px}.title{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  main.list .title{white-space:pre-wrap;font-weight:400;font-size:13.5px}
+  .sub{font-size:11.5px;color:var(--muted);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.sub a{color:#38bdf8;text-decoration:none}
+  #lb{position:fixed;inset:0;z-index:100;background:rgba(2,6,23,.92);display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:20px}
+  #lb.open{display:flex}#lbBody{display:flex;flex-direction:column;align-items:center;gap:10px;max-width:92vw;max-height:80vh;overflow:auto}
+  #lbBody img,#lbBody video{width:auto;height:auto;max-width:90vw;max-height:76vh;object-fit:contain;border-radius:8px;background:#000}
+  .lb-bar{display:flex;gap:10px;align-items:center;color:#cbd5e1;font-size:12.5px}
+</style></head><body>
+<header>
+  <h1>${escHtml(titlePrefix)} · ${escHtml(account)}</h1>
+  <button id="btnGrid" class="active" type="button"></button><button id="btnList" type="button"></button>
+  <select id="sortSel"></select><select id="authorSel"></select><select id="groupSel"></select><select id="monthSel"></select>
+  <input id="qBox" type="search"/><span id="statsEl" class="stats"></span>
+  <button id="themeBtn" type="button">🌓</button><button id="langBtn" type="button"></button>
+</header>
+<main id="root" class="grid"></main>
+<div id="lb"><div id="lbBody"></div><div class="lb-bar"><button id="lbPrev" type="button">←</button><span id="lbMeta"></span><button id="lbNext" type="button">→</button><button id="lbClose" type="button">✕</button></div></div>
+<script>
+const ARCHIVE=${safeJson};
+const I18N={
+  zh:{grid:'⊞ 网格',list:'☰ 列表',sNew:'最新发布优先',sOld:'最早发布优先',sAuthor:'按作者归类排序',sGroup:'按分组/画板排序',allAuthors:'全部作者',allGroups:'全部分组',allMonths:'全部日期',searchPh:'搜索文案 / 作者 / 分组 / ID...',stats:(v,t)=>v+' / '+t+' 项',orig:'原帖 ↗',langBtn:'EN'},
+  en:{grid:'⊞ Grid',list:'☰ List',sNew:'Newest first',sOld:'Oldest first',sAuthor:'By Author (A→Z)',sGroup:'By Folder/Board (A→Z)',allAuthors:'All Authors',allGroups:'All Groups',allMonths:'All Dates',searchPh:'Search text / author / board / ID...',stats:(v,t)=>v+' / '+t+' items',orig:'Source ↗',langBtn:'中文'}
+};
+const state={lang:${JSON.stringify(initLang)},view:'grid',sort:'new',author:'',group:'',month:'',q:'',vis:[],lbIdx:-1};
+const $=(s)=>document.querySelector(s),t=()=>I18N[state.lang]||I18N.en;
+const enc=(p)=>'./'+String(p||'').split('/').map(encodeURIComponent).join('/');
+const fmtDate=(ts)=>(typeof ts==='number'&&ts>0)?new Date(ts*1000).toISOString().slice(0,10):'';
+function buildSelects(){
+  const tr=t();$('#btnGrid').textContent=tr.grid;$('#btnList').textContent=tr.list;$('#qBox').placeholder=tr.searchPh;$('#langBtn').textContent=tr.langBtn;
+  const sortSel=$('#sortSel');sortSel.innerHTML='';
+  for(const [v,k] of [['new','sNew'],['old','sOld'],['author','sAuthor'],['group','sGroup']]){const o=document.createElement('option');o.value=v;o.textContent=tr[k];sortSel.appendChild(o);}
+  sortSel.value=state.sort;
+  const authors=new Map(),groups=new Map(),months=new Map();
+  for(const it of ARCHIVE.items||[]){
+    if(it.author)authors.set(it.author,(authors.get(it.author)||0)+1);
+    if(it.group)groups.set(it.group,(groups.get(it.group)||0)+1);
+    const ym=fmtDate(it.taken_at).slice(0,7);if(ym)months.set(ym,(months.get(ym)||0)+1);
+  }
+  const aSel=$('#authorSel');aSel.innerHTML='';const ao0=document.createElement('option');ao0.value='';ao0.textContent=tr.allAuthors+' ('+authors.size+')';aSel.appendChild(ao0);
+  for(const a of Array.from(authors.keys()).sort((x,y)=>x.localeCompare(y))){const o=document.createElement('option');o.value=a;o.textContent=a+' ('+authors.get(a)+')';aSel.appendChild(o);}
+  aSel.value=state.author;aSel.style.display=authors.size>0?'':'none';
+  const gSel=$('#groupSel');gSel.innerHTML='';const go0=document.createElement('option');go0.value='';go0.textContent=tr.allGroups+' ('+groups.size+')';gSel.appendChild(go0);
+  for(const g of Array.from(groups.keys()).sort((x,y)=>x.localeCompare(y))){const o=document.createElement('option');o.value=g;o.textContent=g+' ('+groups.get(g)+')';gSel.appendChild(o);}
+  gSel.value=state.group;gSel.style.display=groups.size>0?'':'none';
+  const mSel=$('#monthSel');mSel.innerHTML='';const mo0=document.createElement('option');mo0.value='';mo0.textContent=tr.allMonths;mSel.appendChild(mo0);
+  for(const m of Array.from(months.keys()).sort().reverse()){const o=document.createElement('option');o.value=m;o.textContent=m+' ('+months.get(m)+')';mSel.appendChild(o);}
+  mSel.value=state.month;
+}
+function render(){
+  buildSelects();const q=state.q.trim().toLowerCase();
+  const vis=(ARCHIVE.items||[]).filter(it=>{
+    if(state.author&&it.author!==state.author)return false;
+    if(state.group&&it.group!==state.group)return false;
+    if(state.month&&fmtDate(it.taken_at).slice(0,7)!==state.month)return false;
+    if(q){const hay=[it.id,it.author,it.group,it.title,it.text].join(' ').toLowerCase();if(!hay.includes(q))return false;}
+    return true;
+  });
+  if(state.sort==='new')vis.sort((a,b)=>(b.taken_at||0)-(a.taken_at||0));
+  else if(state.sort==='old')vis.sort((a,b)=>(a.taken_at||0)-(b.taken_at||0));
+  else if(state.sort==='author')vis.sort((a,b)=>String(a.author||'').localeCompare(String(b.author||''))||(b.taken_at||0)-(a.taken_at||0));
+  else if(state.sort==='group')vis.sort((a,b)=>String(a.group||'').localeCompare(String(b.group||''))||(b.taken_at||0)-(a.taken_at||0));
+  state.vis=vis;$('#statsEl').textContent=t().stats(vis.length,(ARCHIVE.items||[]).length);
+  const root=$('#root');root.className=state.view;root.innerHTML='';const frag=document.createDocumentFragment();
+  vis.forEach((it,idx)=>{
+    const card=document.createElement('div');card.className='tile';const files=it.files||[];
+    if(files.length>0){
+      const th=document.createElement('div');th.className='thumb';th.onclick=()=>openLb(idx);
+      const f0=files[0],isVid=f0.type==='video'||/\\.(?:mp4|mov|webm)$/i.test(f0.rel||'');
+      const el=document.createElement(isVid?'video':'img');el.src=enc(f0.rel);
+      if(isVid){el.muted=true;el.preload='metadata';if(state.view==='list')el.controls=true;}else el.loading='lazy';
+      th.appendChild(el);
+      const bd=document.createElement('div');bd.className='badges';
+      if(files.length>1){const s=document.createElement('span');s.className='badge';s.textContent=files.length+'p';bd.appendChild(s);}
+      if(isVid){const s=document.createElement('span');s.className='badge';s.textContent='▶ Video';bd.appendChild(s);}
+      th.appendChild(bd);card.appendChild(th);
+    }
+    const meta=document.createElement('div');meta.className='meta';
+    const tl=document.createElement('div');tl.className='title';tl.textContent=it.title||it.text||it.id;
+    const sub=document.createElement('div');sub.className='sub';
+    const s1=document.createElement('span');s1.textContent=[it.author,it.group,fmtDate(it.taken_at)].filter(Boolean).join(' · ');sub.appendChild(s1);
+    if(it.url){const a=document.createElement('a');a.href=it.url;a.target='_blank';a.rel='noreferrer';a.textContent=t().orig;sub.appendChild(a);}
+    meta.append(tl,sub);card.appendChild(meta);frag.appendChild(card);
+  });
+  root.appendChild(frag);
+}
+function openLb(idx){
+  if(idx<0||idx>=state.vis.length)return;state.lbIdx=idx;const it=state.vis[idx],body=$('#lbBody');body.innerHTML='';
+  for(const f of it.files||[]){const isVid=f.type==='video'||/\\.(?:mp4|mov|webm)$/i.test(f.rel||'');const el=document.createElement(isVid?'video':'img');el.src=enc(f.rel);if(isVid){el.controls=true;el.autoplay=true;}body.appendChild(el);}
+  $('#lbMeta').textContent=(idx+1)+' / '+state.vis.length+' · '+(it.author||it.id)+' · '+fmtDate(it.taken_at);$('#lb').classList.add('open');
+}
+$('#btnGrid').onclick=()=>{state.view='grid';$('#btnGrid').classList.add('active');$('#btnList').classList.remove('active');render();};
+$('#btnList').onclick=()=>{state.view='list';$('#btnList').classList.add('active');$('#btnGrid').classList.remove('active');render();};
+$('#sortSel').onchange=(e)=>{state.sort=e.target.value;render();};$('#authorSel').onchange=(e)=>{state.author=e.target.value;render();};
+$('#groupSel').onchange=(e)=>{state.group=e.target.value;render();};$('#monthSel').onchange=(e)=>{state.month=e.target.value;render();};
+$('#qBox').oninput=(e)=>{state.q=e.target.value;render();};$('#themeBtn').onclick=()=>document.body.classList.toggle('light');
+$('#langBtn').onclick=()=>{state.lang=state.lang==='zh'?'en':'zh';render();};$('#lbClose').onclick=()=>$('#lb').classList.remove('open');
+$('#lb').onclick=(e)=>{if(e.target.id==='lb')$('#lb').classList.remove('open');};
+$('#lbPrev').onclick=()=>openLb((state.lbIdx-1+state.vis.length)%state.vis.length);$('#lbNext').onclick=()=>openLb((state.lbIdx+1)%state.vis.length);
+document.addEventListener('keydown',(e)=>{if(!$('#lb').classList.contains('open'))return;if(e.key==='Escape')$('#lb').classList.remove('open');else if(e.key==='ArrowLeft')openLb((state.lbIdx-1+state.vis.length)%state.vis.length);else if(e.key==='ArrowRight')openLb((state.lbIdx+1)%state.vis.length);});
+render();
+</script></body></html>`;
+  }
+
   function buildIgExports(manifest, fileMap, opts = {}) {
     if (!opts.save_captions) return [];
     const user = String(manifest.username || 'instagram_user');
@@ -144,13 +363,16 @@
       '---',
       '',
     ];
+    const galleryItems = [];
     for (const p of posts) {
       const code = getPostId(p);
       const dateStr = formatUtcDate(p.taken_at);
-      const author = p.owner_username ? ` · @${p.owner_username}` : '';
+      const owner = String(p.owner_username || '').trim();
+      const author = owner ? ` · @${owner}` : '';
       const col = p.collection_name ? ` · Collection: ${p.collection_name}` : '';
       const kind = (p.sources || []).includes('reel') ? 'reel' : 'p';
-      lines.push(`## ${dateStr} · [${code}](https://www.instagram.com/${kind}/${encodeURIComponent(code)}/)${author}${col}`);
+      const igUrl = `https://www.instagram.com/${kind}/${encodeURIComponent(code)}/`;
+      lines.push(`## ${dateStr} · [${code}](${igUrl})${author}${col}`);
       lines.push('');
       const caption = String(p.caption || p.text || '').trim();
       if (caption) {
@@ -163,10 +385,27 @@
         if (f.mediaType === 'image') lines.push(`![${f.name}](./${enc})`);
         else lines.push(`- 🎬 [${f.name}](./${enc})`);
       }
-      if (files.length > 0) lines.push('');
+      if (files.length > 0) {
+        lines.push('');
+        const srcs = Array.isArray(p.sources) ? p.sources : [];
+        galleryItems.push({
+          id: code,
+          author: owner ? `@${owner}` : '',
+          group: p.collection_name || (srcs.includes('reel') ? 'Reels' : srcs.includes('saved') ? 'Saved' : 'Posts'),
+          taken_at: typeof p.taken_at === 'number' ? p.taken_at : 0,
+          title: caption ? caption.split('\n')[0].slice(0, 80) : `@${owner || user} · ${code}`,
+          text: caption,
+          url: igUrl,
+          files: files.map((f) => ({ rel: f.relPath, type: f.mediaType })),
+        });
+      }
       lines.push('---', '');
     }
-    return [{ relPath: 'captions.md', mimeType: 'text/markdown;charset=utf-8', content: lines.join('\n') }];
+    const lang = String(opts.lang || 'en').toLowerCase() === 'zh' ? 'zh' : 'en';
+    return [
+      { relPath: 'captions.md', mimeType: 'text/markdown;charset=utf-8', content: lines.join('\n') },
+      { relPath: 'gallery.html', mimeType: 'text/html;charset=utf-8', content: renderSimpleGalleryHtml('instagram', user, galleryItems, lang) },
+    ];
   }
 
   function buildXArticleBundle(post, files, defaultUser, mode) {
@@ -185,10 +424,20 @@
         : [];
     const mediaList = Array.isArray(post.media) ? post.media : [];
 
-    // Build mediaIndex -> file entry map (handles both indexed entries & legacy unindexed fallback)
+    // Build mediaIndex -> file entry map (supports explicit index, article/novel naming prefix, & legacy fallback)
     const mediaMap = new Map();
     files.forEach((f, fallbackIdx) => {
-      const idx = typeof f.mediaIndex === 'number' ? f.mediaIndex : fallbackIdx;
+      let idx = typeof f.mediaIndex === 'number' ? f.mediaIndex : null;
+      if (idx === null) {
+        const fname = String(f?.name || String(f?.relPath || '').split('/').pop() || '');
+        if (/^00_cover_/i.test(fname)) {
+          idx = 0;
+        } else {
+          const mAsset = fname.match(/^(\d{2,})_asset_/i);
+          if (mAsset) idx = Math.max(0, parseInt(mAsset[1], 10) - 1);
+        }
+      }
+      if (idx === null) idx = fallbackIdx;
       mediaMap.set(idx, f);
     });
 
@@ -348,6 +597,7 @@
 
     const htmlCards = [];
     const monthCounts = new Map();
+    const authorCounts = new Map();
     for (const p of posts) {
       const code = getPostId(p);
       const dateStr = formatUtcDate(p.taken_at);
@@ -361,6 +611,7 @@
       const cat = art ? 'article' : isRt ? 'repost' : isRep ? 'reply' : 'post';
 
       const author = String(p.original_author || p.owner_username || user);
+      authorCounts.set(author, (authorCounts.get(author) || 0) + 1);
       const postUrl = p.url || `https://x.com/${encodeURIComponent(author)}/status/${encodeURIComponent(code)}`;
       const text = String(p.text || p.caption || '').trim();
       const colName = String(p.collection_name || p.folder_name || '').trim();
@@ -411,6 +662,7 @@
 
       htmlCards.push({
         id: code,
+        takenAt: typeof p.taken_at === 'number' ? p.taken_at : 0,
         date: dateStr,
         ym,
         cat,
@@ -437,6 +689,10 @@
       const monthOptionsHtml = Array.from(monthCounts.entries())
         .sort((a, b) => b[0].localeCompare(a[0]))
         .map(([ym, cnt]) => `<option value="${escHtml(ym)}">${escHtml(ym)} (${cnt})</option>`)
+        .join('');
+      const authorOptionsHtml = Array.from(authorCounts.entries())
+        .sort((a, b) => a[0].toLowerCase().localeCompare(b[0].toLowerCase()))
+        .map(([au, cnt]) => `<option value="${escHtml(au.toLowerCase())}">@${escHtml(au)} (${cnt})</option>`)
         .join('');
       const safeJson = JSON.stringify(htmlCards).replace(/</g, '\\u003c');
       const timelineHtml = `<!doctype html>
@@ -482,6 +738,8 @@ img.natural,video.natural{width:auto;height:auto;max-width:100%;max-height:76vh;
   <button id="btnTimeline" class="active" type="button">Timeline</button>
   <button id="btnGrid" type="button">Grid</button>
   <select id="catFlt"><option value="all">All</option><option value="post">Posts</option><option value="reply">Replies</option><option value="repost">Reposts</option><option value="article">Articles</option></select>
+  <select id="sortSel"><option value="new">Newest First / 最新发布</option><option value="old">Oldest First / 最早发布</option><option value="author">By Author / 按作者排序</option></select>
+  <select id="authorFlt"><option value="all">All Authors (${authorCounts.size})</option>${authorOptionsHtml}</select>
   <select id="monthFlt"><option value="all">All Dates</option>${monthOptionsHtml}</select>
   <label class="chk"><input id="chkQuote" type="checkbox"/><span>Quotes</span></label>
   <label class="chk"><input id="chkMedia" type="checkbox"/><span>Has Media</span></label>
@@ -514,12 +772,15 @@ function appendMediaEl(container,files,it){
 }
 function render(){
   const cat=document.getElementById('catFlt').value;
+  const sortMode=document.getElementById('sortSel').value;
+  const auth=document.getElementById('authorFlt').value;
   const mon=document.getElementById('monthFlt').value;
   const onlyQuote=document.getElementById('chkQuote').checked;
   const onlyMedia=document.getElementById('chkMedia').checked;
   const q=document.getElementById('q').value.trim().toLowerCase();
   const vis=ITEMS.filter(it=>{
     if(cat!=='all'&&it.cat!==cat)return false;
+    if(auth!=='all'&&String(it.author||'').toLowerCase()!==auth)return false;
     if(mon!=='all'&&it.ym!==mon)return false;
     if(onlyQuote&&!it.isQuote)return false;
     const totalFiles=(it.ownFiles?.length||0)+(it.quoteFiles?.length||0);
@@ -530,6 +791,9 @@ function render(){
     }
     return true;
   });
+  if(sortMode==='old')vis.sort((a,b)=>(a.takenAt||0)-(b.takenAt||0));
+  else if(sortMode==='author')vis.sort((a,b)=>String(a.author||'').toLowerCase().localeCompare(String(b.author||'').toLowerCase())||(b.takenAt||0)-(a.takenAt||0));
+  else vis.sort((a,b)=>(b.takenAt||0)-(a.takenAt||0));
   document.getElementById('statsEl').textContent=vis.length+' / '+ITEMS.length;
   root.className=view;root.innerHTML='';lbMedia=[];
   if(view==='grid'){
@@ -599,7 +863,7 @@ lb.onclick=(e)=>{if(e.target===lb)lb.classList.remove('open');};
 document.addEventListener('keydown',(e)=>{if(!lb.classList.contains('open'))return;if(e.key==='Escape')lb.classList.remove('open');if(e.key==='ArrowRight'&&lbIdx<lbMedia.length-1)openLb(lbIdx+1);if(e.key==='ArrowLeft'&&lbIdx>0)openLb(lbIdx-1);});
 document.getElementById('btnTimeline').onclick=()=>{view='timeline';btnTimeline.classList.add('active');btnGrid.classList.remove('active');render();};
 document.getElementById('btnGrid').onclick=()=>{view='grid';btnGrid.classList.add('active');btnTimeline.classList.remove('active');render();};
-document.getElementById('catFlt').onchange=render;document.getElementById('monthFlt').onchange=render;document.getElementById('chkQuote').onchange=render;document.getElementById('chkMedia').onchange=render;document.getElementById('q').oninput=render;render();
+document.getElementById('catFlt').onchange=render;document.getElementById('sortSel').onchange=render;document.getElementById('authorFlt').onchange=render;document.getElementById('monthFlt').onchange=render;document.getElementById('chkQuote').onchange=render;document.getElementById('chkMedia').onchange=render;document.getElementById('q').oninput=render;render();
 </script></body></html>`;
       outFiles.push({ relPath: 'timeline.html', mimeType: 'text/html;charset=utf-8', content: timelineHtml });
     }
@@ -619,14 +883,17 @@ document.getElementById('catFlt').onchange=render;document.getElementById('month
       '---',
       '',
     ];
+    const galleryItems = [];
     for (const p of posts) {
       const code = getPostId(p);
       const bp = Array.isArray(p.board_path) && p.board_path.length > 0
         ? p.board_path.join(' / ')
         : (p.board_name && p.section_name ? `${p.board_name} / ${p.section_name}` : (p.board_name || p.collection_name || ''));
       const board = bp ? ` · Board: ${bp}` : '';
+      const owner = String(p.original_author || p.owner_username || '').trim();
       const title = String(p.title || p.caption || p.text || `Pin ${code}`).trim();
-      lines.push(`## [${title}](https://www.pinterest.com/pin/${encodeURIComponent(code)}/)${board}`, '');
+      const pinUrl = `https://www.pinterest.com/pin/${encodeURIComponent(code)}/`;
+      lines.push(`## [${title}](${pinUrl})${board}`, '');
       if (p.source_url) lines.push(`- Source: ${p.source_url}`);
       const files = fileMap.get(code) || [];
       for (const f of files) {
@@ -634,9 +901,25 @@ document.getElementById('catFlt').onchange=render;document.getElementById('month
         if (f.mediaType === 'image') lines.push(`![${f.name}](./${enc})`);
         else lines.push(`- 🎬 [${f.name}](./${enc})`);
       }
+      if (files.length > 0) {
+        galleryItems.push({
+          id: code,
+          author: owner ? `@${owner}` : '',
+          group: bp || 'unsorted',
+          taken_at: typeof p.taken_at === 'number' ? p.taken_at : 0,
+          title: title.slice(0, 80),
+          text: String(p.caption || p.text || ''),
+          url: pinUrl,
+          files: files.map((f) => ({ rel: f.relPath, type: f.mediaType })),
+        });
+      }
       lines.push('', '---', '');
     }
-    return [{ relPath: 'pins.md', mimeType: 'text/markdown;charset=utf-8', content: lines.join('\n') }];
+    const lang = String(opts.lang || 'en').toLowerCase() === 'zh' ? 'zh' : 'en';
+    return [
+      { relPath: 'pins.md', mimeType: 'text/markdown;charset=utf-8', content: lines.join('\n') },
+      { relPath: 'gallery.html', mimeType: 'text/html;charset=utf-8', content: renderSimpleGalleryHtml('pinterest', user, galleryItems, lang) },
+    ];
   }
 
   function getPixivCategory(p) {
@@ -966,6 +1249,7 @@ document.getElementById('catFlt').onchange=render;document.getElementById('month
     <div class="row">
       <span class="title">🎨 Pixiv — ${escHtml(user)}</span>
       <div id="tabs" class="row"></div>
+      <select id="authorSel"></select>
       <select id="bmTagSel"></select>
       <select id="fltSel"></select>
       <select id="sortSel"></select>
@@ -1000,8 +1284,8 @@ document.getElementById('catFlt').onchange=render;document.getElementById('month
     const I18N = {
       zh: {
         all: '全部', illust: '插画', manga: '漫画', ugoira: '动图', novel: '小说',
-        bmAll: '全部收藏标签', fAll: '所有状态', fPub: '仅公开', fPriv: '仅非公开', fR18: '仅 R-18', fSfw: '仅全年龄', fNoAi: '排除 AI',
-        sOrder: '按收藏/默认序', sNew: '最新发布优先', sOld: '最早发布优先',
+        bmAll: '全部收藏标签', authorAll: '全部作者', fAll: '所有状态', fPub: '仅公开', fPriv: '仅非公开', fR18: '仅 R-18', fSfw: '仅全年龄', fNoAi: '排除 AI',
+        sOrder: '按收藏/默认序', sNew: '最新发布优先', sOld: '最早发布优先', sAuthor: '按作者归类（作者内新→旧）',
         searchPh: '搜索标题 / 作者 / ID / 标签...',
         clearTags: (n) => \`清除已选标签 (\${n})\`,
         stats: (v, t) => \`显示 \${v} / 共 \${t} 件\`,
@@ -1010,8 +1294,8 @@ document.getElementById('catFlt').onchange=render;document.getElementById('month
       },
       en: {
         all: 'All', illust: 'Illusts', manga: 'Manga', ugoira: 'Ugoira', novel: 'Novels',
-        bmAll: 'All bookmark tags', fAll: 'All items', fPub: 'Public only', fPriv: 'Private only', fR18: 'R-18 only', fSfw: 'SFW only', fNoAi: 'Hide AI',
-        sOrder: 'Bookmark / Default order', sNew: 'Newest created', sOld: 'Oldest created',
+        bmAll: 'All bookmark tags', authorAll: 'All authors', fAll: 'All items', fPub: 'Public only', fPriv: 'Private only', fR18: 'R-18 only', fSfw: 'SFW only', fNoAi: 'Hide AI',
+        sOrder: 'Bookmark / Default order', sNew: 'Newest created', sOld: 'Oldest created', sAuthor: 'By Author (newest first)',
         searchPh: 'Search title / author / ID / #tag...',
         clearTags: (n) => \`Clear tags (\${n})\`,
         stats: (v, t) => \`Showing \${v} / \${t} works\`,
@@ -1023,6 +1307,7 @@ document.getElementById('catFlt').onchange=render;document.getElementById('month
     const state = {
       lang: ${JSON.stringify(initLang)},
       tab: 'all',
+      author: '',
       bmTag: '',
       flt: 'all',
       sort: 'order',
@@ -1084,9 +1369,24 @@ document.getElementById('catFlt').onchange=render;document.getElementById('month
       }
       fltSel.value = state.flt;
 
+      const authors = new Map();
+      for (const it of ARCHIVE.items) if (it.author) authors.set(it.author, (authors.get(it.author) || 0) + 1);
+      const aSel = $('#authorSel');
+      aSel.innerHTML = '';
+      const ao0 = document.createElement('option');
+      ao0.value = ''; ao0.textContent = \`\${t.authorAll} (\${authors.size})\`;
+      aSel.appendChild(ao0);
+      for (const a of Array.from(authors.keys()).sort((x, y) => x.localeCompare(y))) {
+        const o = document.createElement('option');
+        o.value = a; o.textContent = \`\${a} (\${authors.get(a)})\`;
+        aSel.appendChild(o);
+      }
+      aSel.value = state.author;
+      aSel.style.display = authors.size > 0 ? 'inline-block' : 'none';
+
       const sortSel = $('#sortSel');
       sortSel.innerHTML = '';
-      for (const [v, k] of [['order', 'sOrder'], ['new', 'sNew'], ['old', 'sOld']]) {
+      for (const [v, k] of [['order', 'sOrder'], ['new', 'sNew'], ['old', 'sOld'], ['author', 'sAuthor']]) {
         const o = document.createElement('option');
         o.value = v; o.textContent = t[k];
         sortSel.appendChild(o);
@@ -1124,6 +1424,7 @@ document.getElementById('catFlt').onchange=render;document.getElementById('month
       const q = state.search.trim().toLowerCase();
       const out = ARCHIVE.items.filter((it) => {
         if (state.tab !== 'all' && it.category !== state.tab) return false;
+        if (state.author && it.author !== state.author) return false;
         if (state.bmTag && !(it.bookmark_tags || []).includes(state.bmTag)) return false;
         if (state.flt === 'pub' && it.bookmark_private) return false;
         if (state.flt === 'priv' && !it.bookmark_private) return false;
@@ -1142,6 +1443,7 @@ document.getElementById('catFlt').onchange=render;document.getElementById('month
       });
       if (state.sort === 'new') out.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
       else if (state.sort === 'old') out.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+      else if (state.sort === 'author') out.sort((a, b) => String(a.author || '').localeCompare(String(b.author || '')) || (b.created_at || 0) - (a.created_at || 0));
       return out;
     }
 
@@ -1288,6 +1590,7 @@ document.getElementById('catFlt').onchange=render;document.getElementById('month
       grid.appendChild(frag);
     }
 
+    $('#authorSel').onchange = (e) => { state.author = e.target.value; render(); };
     $('#bmTagSel').onchange = (e) => { state.bmTag = e.target.value; render(); };
     $('#fltSel').onchange = (e) => { state.flt = e.target.value; render(); };
     $('#sortSel').onchange = (e) => { state.sort = e.target.value; render(); };
@@ -1383,8 +1686,13 @@ document.getElementById('catFlt').onchange=render;document.getElementById('month
       const curFiles = currentFileMap.get(pid);
       if (Array.isArray(curFiles) && curFiles.length > 0) {
         const prevFiles = mergedFileMap.get(pid) || [];
+        const curIndices = new Set(curFiles.map((f) => f?.mediaIndex).filter((n) => typeof n === 'number'));
         const byRel = new Map();
-        for (const f of prevFiles) if (f?.relPath) byRel.set(f.relPath, f);
+        for (const f of prevFiles) {
+          if (!f?.relPath) continue;
+          if (typeof f.mediaIndex === 'number' && curIndices.has(f.mediaIndex)) continue;
+          byRel.set(f.relPath, f);
+        }
         for (const f of curFiles) if (f?.relPath) byRel.set(f.relPath, f);
         mergedFileMap.set(pid, Array.from(byRel.values()));
       }
@@ -1429,6 +1737,7 @@ document.getElementById('catFlt').onchange=render;document.getElementById('month
 
   root.MMHExtExporters = {
     sanitizeSegment,
+    buildSmartLedgerFilename,
     formatUtcDate,
     formatUtcStamp,
     isXArticlePost,

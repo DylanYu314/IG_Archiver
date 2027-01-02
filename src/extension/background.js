@@ -242,7 +242,7 @@ async function handleRpc(action, payload = {}) {
           username,
           count: rec.ids.length,
           ids: rec.ids,
-          timestamps: [],
+          timestamps: Array.isArray(rec.timestamps) ? rec.timestamps : [],
         };
         return { ok: true, status: 200, text: JSON.stringify(body) };
       } catch (_) {}

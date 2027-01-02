@@ -188,7 +188,7 @@
 
       async postManifest(payload, hubApiUrl, fallbackFetch) {
         if (isExtRuntime) {
-          const res = await sendBridgeRpc('hub:post-manifest', { payload }, 5000);
+          const res = await sendBridgeRpc('hub:post-manifest', { payload }, 12000);
           return res || { ok: false, status: 0, text: '' };
         }
         if (typeof GM_xmlhttpRequest === 'function') {
@@ -241,6 +241,20 @@
         if (typeof window !== 'undefined' && typeof window.open === 'function') {
           window.open(hubUrl, windowName || 'media_archiver_hub');
         }
+      },
+
+      formatSendError(resp, lang, hubOfflineMsg) {
+        if (!isExtRuntime) return hubOfflineMsg;
+        const isZh = String(lang || '').toLowerCase().startsWith('zh');
+        const rawErr = String((resp && resp.error) || '').trim();
+        if (/invalidated/i.test(rawErr)) {
+          return isZh
+            ? '扩展刚刷新或更新，请按 F5 刷新当前网页后再点发送（无需 start.bat；可先点下方导出 JSON）'
+            : 'Extension was reloaded — press F5 to refresh this page and retry (or Export JSON below)';
+        }
+        return isZh
+          ? `扩展发送失败（${rawErr || (resp && resp.timeout ? '连接超时' : '通信中断')}），请按 F5 刷新页面重试`
+          : `Extension send failed (${rawErr || (resp && resp.timeout ? 'timeout' : 'bridge error')}) — press F5 and retry`;
       },
     };
   })();
@@ -1105,13 +1119,23 @@
     const articleId = String(articleResult.rest_id || articleResult.id || '');
 
     const coverInfo = articleResult.cover_media?.media_info;
-    if (coverInfo?.original_img_url) {
-      const cover = buildImageMediaEntry(
-        coverInfo.original_img_url,
-        coverInfo.original_img_width || null,
-        coverInfo.original_img_height || null,
-        'cover'
-      );
+    if (coverInfo) {
+      let cover = null;
+      if (coverInfo.original_img_url) {
+        cover = buildImageMediaEntry(
+          coverInfo.original_img_url,
+          coverInfo.original_img_width || null,
+          coverInfo.original_img_height || null,
+          'cover'
+        );
+      } else if (coverInfo.preview_image?.original_img_url) {
+        cover = buildImageMediaEntry(
+          coverInfo.preview_image.original_img_url,
+          coverInfo.preview_image.original_img_width || null,
+          coverInfo.preview_image.original_img_height || null,
+          'cover'
+        );
+      }
       if (cover && !mediaList.some((m) => m.url === cover.url)) {
         mediaList.push(cover);
       }
@@ -1126,18 +1150,24 @@
       const info = me?.media_info;
       if (!mid || !info) continue;
       let built = null;
-      if (info.__typename === 'ApiVideo' || info.variants) {
+      const vidVariants = Array.isArray(info.variants)
+        ? info.variants
+        : Array.isArray(info.video_info?.variants)
+          ? info.video_info.variants
+          : null;
+      if (info.__typename === 'ApiVideo' || info.__typename === 'ApiGif' || vidVariants) {
         built = buildVideoMediaEntry(
-          { variants: info.variants, duration_millis: info.duration_millis },
-          info.preview_image?.original_img_url || null,
-          false,
+          { variants: vidVariants || [], duration_millis: info.duration_millis },
+          info.preview_image?.original_img_url || info.original_img_url || null,
+          info.__typename === 'ApiGif',
           'video'
         );
-      } else if (info.original_img_url) {
+      } else if (info.original_img_url || info.preview_image?.original_img_url) {
+        const imgUrl = info.original_img_url || info.preview_image?.original_img_url;
         built = buildImageMediaEntry(
-          info.original_img_url,
-          info.original_img_width || null,
-          info.original_img_height || null,
+          imgUrl,
+          info.original_img_width || info.preview_image?.original_img_width || null,
+          info.original_img_height || info.preview_image?.original_img_height || null,
           'inline'
         );
       }
@@ -1146,7 +1176,15 @@
 
     const cs = articleResult.content_state;
     const blocks = [];
-    if (cs && Array.isArray(cs.blocks) && cs.blocks.length > 0) {
+    const hasRichBlocks = Boolean(cs && Array.isArray(cs.blocks) && cs.blocks.length > 0);
+    const addMediaAndGetIndex = (entry) => {
+      const existingIdx = mediaList.findIndex((m) => m.url === entry.url);
+      if (existingIdx >= 0) return existingIdx;
+      mediaList.push(entry);
+      return mediaList.length - 1;
+    };
+
+    if (hasRichBlocks) {
       const eMap = new Map();
       if (Array.isArray(cs.entityMap)) {
         for (const item of cs.entityMap) {
@@ -1157,13 +1195,6 @@
           eMap.set(String(k), v);
         }
       }
-
-      const addMediaAndGetIndex = (entry) => {
-        const existingIdx = mediaList.findIndex((m) => m.url === entry.url);
-        if (existingIdx >= 0) return existingIdx;
-        mediaList.push(entry);
-        return mediaList.length - 1;
-      };
 
       for (const blk of cs.blocks) {
         if (!blk || typeof blk !== 'object') continue;
@@ -1176,8 +1207,12 @@
             const ent = eMap.get(String(er.key));
             if (!ent) continue;
             const etype = String(ent.type || '').toUpperCase();
-            if (etype === 'MEDIA') {
-              const mItems = Array.isArray(ent.data?.mediaItems) ? ent.data.mediaItems : [];
+            if (etype === 'MEDIA' || etype === 'IMAGE' || etype === 'VIDEO') {
+              const mItems = Array.isArray(ent.data?.mediaItems)
+                ? ent.data.mediaItems
+                : (ent.data?.mediaId || ent.data?.media_id)
+                  ? [{ mediaId: ent.data.mediaId || ent.data.media_id }]
+                  : [];
               for (const mi of mItems) {
                 const mid = String(mi?.mediaId || mi?.media_id || '');
                 const found = entityMediaMap.get(mid);
@@ -1218,12 +1253,17 @@
       }
     }
 
+    // Preserve any inline media_entities even when content_state omits or fails to match an entity
+    for (const found of entityMediaMap.values()) {
+      addMediaAndGetIndex(found);
+    }
+
     return {
       articleId,
       title,
       previewText: previewText || plainText.slice(0, 300),
       blocks,
-      articleIncomplete: blocks.length === 0,
+      articleIncomplete: !hasRichBlocks && (blocks.length === 0 || entityMediaMap.size > 0),
     };
   }
 
@@ -1478,12 +1518,27 @@
   function mergeItemFields(existing, incoming) {
     const incomingBetter = itemQualityScore(incoming) > itemQualityScore(existing);
     const base = incomingBetter ? { ...existing, ...incoming } : { ...incoming, ...existing };
-    if (Array.isArray(incoming.blocks) && incoming.blocks.length > 0 && (!Array.isArray(existing.blocks) || incoming.blocks.length >= existing.blocks.length)) {
+    const incHasBlocks = Array.isArray(incoming.blocks) && incoming.blocks.length > 0;
+    const exHasBlocks = Array.isArray(existing.blocks) && existing.blocks.length > 0;
+    const incHasMediaBlk = incHasBlocks && incoming.blocks.some((b) => typeof b?.media_index === 'number');
+    const exHasMediaBlk = exHasBlocks && existing.blocks.some((b) => typeof b?.media_index === 'number');
+    const chooseIncomingBlocks =
+      incHasBlocks &&
+      (!exHasBlocks ||
+        (incHasMediaBlk && !exHasMediaBlk) ||
+        (incHasMediaBlk === exHasMediaBlk && incoming.blocks.length >= existing.blocks.length));
+    if (chooseIncomingBlocks) {
       base.blocks = incoming.blocks;
-      delete base.article_incomplete;
-    } else if (Array.isArray(existing.blocks) && existing.blocks.length > 0) {
+      if (incHasMediaBlk && Array.isArray(incoming.media) && incoming.media.length > 0) {
+        base.media = incoming.media;
+      }
+      if (!incoming.article_incomplete) delete base.article_incomplete;
+    } else if (exHasBlocks) {
       base.blocks = existing.blocks;
-      delete base.article_incomplete;
+      if (exHasMediaBlk && Array.isArray(existing.media) && existing.media.length > 0) {
+        base.media = existing.media;
+      }
+      if (!existing.article_incomplete) delete base.article_incomplete;
     }
     if ((incoming.text || '').length > (existing.text || '').length) {
       base.text = incoming.text;
@@ -2666,17 +2721,17 @@
           return;
         }
       } catch (_) {}
-      setStatus(t.hubOffline, 'error', mode);
+      setStatus(mmhTransport.formatSendError(null, t === I18N.zh ? 'zh' : 'en', t.hubOffline), 'error', mode);
       updateUI();
     };
-    const onError = () => {
-      setStatus(t.hubOffline, 'error', mode);
+    const onError = (r) => {
+      setStatus(mmhTransport.formatSendError(r, t === I18N.zh ? 'zh' : 'en', t.hubOffline), 'error', mode);
       updateUI();
     };
 
     mmhTransport.postManifest(payload, HUB_API_URL, origFetch).then((r) => {
       if (r && r.ok) onSuccess(r.text);
-      else onError();
+      else onError(r);
     });
   }
 

@@ -185,7 +185,7 @@
 
       async postManifest(payload, hubApiUrl, fallbackFetch) {
         if (isExtRuntime) {
-          const res = await sendBridgeRpc('hub:post-manifest', { payload }, 5000);
+          const res = await sendBridgeRpc('hub:post-manifest', { payload }, 12000);
           return res || { ok: false, status: 0, text: '' };
         }
         if (typeof GM_xmlhttpRequest === 'function') {
@@ -238,6 +238,20 @@
         if (typeof window !== 'undefined' && typeof window.open === 'function') {
           window.open(hubUrl, windowName || 'media_archiver_hub');
         }
+      },
+
+      formatSendError(resp, lang, hubOfflineMsg) {
+        if (!isExtRuntime) return hubOfflineMsg;
+        const isZh = String(lang || '').toLowerCase().startsWith('zh');
+        const rawErr = String((resp && resp.error) || '').trim();
+        if (/invalidated/i.test(rawErr)) {
+          return isZh
+            ? '扩展刚刷新或更新，请按 F5 刷新当前网页后再点发送（无需 start.bat；可先点下方导出 JSON）'
+            : 'Extension was reloaded — press F5 to refresh this page and retry (or Export JSON below)';
+        }
+        return isZh
+          ? `扩展发送失败（${rawErr || (resp && resp.timeout ? '连接超时' : '通信中断')}），请按 F5 刷新页面重试`
+          : `Extension send failed (${rawErr || (resp && resp.timeout ? 'timeout' : 'bridge error')}) — press F5 and retry`;
       },
     };
   })();
@@ -1498,13 +1512,12 @@
         }
       } catch (_) {}
     }
-    if (state.expectedPostCount === null) {
-      const hc = parsePostCountFromHeader(doc);
-      if (hc !== null) state.expectedPostCount = hc;
-      else {
-        const mc = parsePostCountFromMeta(doc);
-        if (mc !== null) state.expectedPostCount = mc;
-      }
+    const hc = parsePostCountFromHeader(doc);
+    if (hc !== null && (state.expectedPostCount === null || hc > state.expectedPostCount)) {
+      state.expectedPostCount = hc;
+    } else if (state.expectedPostCount === null) {
+      const mc = parsePostCountFromMeta(doc);
+      if (mc !== null) state.expectedPostCount = mc;
     }
   }
 
@@ -2034,17 +2047,52 @@
         if ('after' in vars.data) vars.data.after = null;
         if ('before' in vars.data) vars.data.before = null;
         if ('last' in vars.data) vars.data.last = null;
+        if ('max_id' in vars.data) vars.data.max_id = null;
       }
       if ('after' in vars) vars.after = null;
       if ('before' in vars) vars.before = null;
       if ('last' in vars) vars.last = null;
+      if ('max_id' in vars) vars.max_id = null;
       return;
     }
-    if (vars.data && typeof vars.data === 'object' && 'after' in vars.data) {
-      vars.data.after = cursor;
+    if (vars.data && typeof vars.data === 'object') {
+      if ('after' in vars.data) {
+        vars.data.after = cursor;
+        return;
+      }
+      if ('max_id' in vars.data) {
+        vars.data.max_id = cursor;
+        return;
+      }
+    }
+    if ('max_id' in vars && !('after' in vars)) {
+      vars.max_id = cursor;
     } else {
       vars.after = cursor;
     }
+  }
+
+  function createPageLoopGuard() {
+    const seenPageSigs = new Set();
+    let emptyPages = 0;
+    let dupPages = 0;
+    return function checkStall(shortcodes) {
+      const clean = (Array.isArray(shortcodes) ? shortcodes : []).filter(Boolean);
+      if (clean.length === 0) {
+        emptyPages += 1;
+        dupPages = 0;
+        return emptyPages >= 2;
+      }
+      emptyPages = 0;
+      const sig = `${clean.length}:${clean.slice(0, 8).join(',')}:${clean[clean.length - 1]}`;
+      if (seenPageSigs.has(sig)) {
+        dupPages += 1;
+        return dupPages >= 2;
+      }
+      seenPageSigs.add(sig);
+      dupPages = 0;
+      return false;
+    };
   }
 
   function shouldStopIncrementalPage(page, newCount, knownCount) {
@@ -2087,6 +2135,7 @@
     }
 
     const seenCursors = new Set();
+    const checkPageStall = createPageLoopGuard();
     let cursor = shouldRestart ? null : tpl.lastCursor;
     if (cursor) seenCursors.add(cursor);
     let isRestartFirstPage = shouldRestart;
@@ -2134,10 +2183,12 @@
       const colMeta = { collectionName: tpl.collectionName || 'all_saved', collectionId: tpl.collectionId || null };
       let newOnPage = 0;
       let knownOnPage = 0;
+      const pageCodes = [];
       for (const entry of json.items || []) {
         const raw = entry?.media || entry;
         const parsed = parsePostItem(raw, 'saved', colMeta);
         if (parsed) {
+          pageCodes.push(parsed.shortcode);
           if (incremental) {
             if (isKnownIgItem(knownState, parsed)) knownOnPage++;
             else { newOnPage++; totalNew++; }
@@ -2152,6 +2203,13 @@
 
       if (incremental && shouldStopIncrementalPage(page, newOnPage, knownOnPage)) {
         return { ok: true, incrementalStopped: true, addedNew: totalNew };
+      }
+
+      if (checkPageStall(pageCodes)) {
+        tpl.hasNextPage = false;
+        tpl.lastCursor = null;
+        tpl.fullSweepDone = true;
+        break;
       }
 
       const next = json.next_max_id ? String(json.next_max_id) : '';
@@ -2217,6 +2275,7 @@
     }
 
     const seenCursors = new Set();
+    const checkPageStall = createPageLoopGuard();
     let cursor = shouldRestart ? null : tpl.lastCursor;
     if (cursor) seenCursors.add(cursor);
     let isRestartFirstPage = shouldRestart;
@@ -2280,10 +2339,12 @@
           : { trustedTarget: true };
       let newOnPage = 0;
       let knownOnPage = 0;
+      const pageCodes = [];
       for (const edge of connFound.conn.edges) {
         const raw = edge?.node?.media || edge?.node;
         const parsed = parsePostItem(raw, bucketName, replayMeta);
         if (parsed) {
+          pageCodes.push(parsed.shortcode);
           if (incremental) {
             const isPinned = Array.isArray(raw?.timeline_pinned_user_ids) && raw.timeline_pinned_user_ids.length > 0;
             if (!isPinned) {
@@ -2305,6 +2366,13 @@
 
       if (incremental && shouldStopIncrementalPage(page, newOnPage, knownOnPage)) {
         return { ok: true, incrementalStopped: true, addedNew: totalNew };
+      }
+
+      if (checkPageStall(pageCodes)) {
+        tpl.hasNextPage = false;
+        tpl.lastCursor = null;
+        tpl.fullSweepDone = true;
+        break;
       }
 
       const next = connFound.conn.page_info.end_cursor ? String(connFound.conn.page_info.end_cursor) : '';
@@ -2733,18 +2801,18 @@
           return;
         }
       } catch (_) {}
-      setStatus(t.hubOffline, 'error');
+      setStatus(mmhTransport.formatSendError(null, t === I18N.zh ? 'zh' : 'en', t.hubOffline), 'error');
       updateUI();
     };
 
-    const onError = () => {
-      setStatus(t.hubOffline, 'error');
+    const onError = (r) => {
+      setStatus(mmhTransport.formatSendError(r, t === I18N.zh ? 'zh' : 'en', t.hubOffline), 'error');
       updateUI();
     };
 
     mmhTransport.postManifest(payload, HUB_API_URL, origFetch).then((r) => {
       if (r && r.ok) onSuccess(r.text);
-      else onError();
+      else onError(r);
     });
   }
 
@@ -3294,9 +3362,14 @@
       summaryPillEl.style.color = '#bfdbfe';
     }
 
-    if (!isSavedCard && state.expectedPostCount === null && state.username) {
-      const hc = parsePostCountFromHeader(document);
-      if (hc !== null) state.expectedPostCount = hc;
+    if (!isSavedCard && state.username) {
+      const pathUser = (typeof location !== 'undefined' && location.pathname ? location.pathname.split('/').filter(Boolean)[0] : '') || '';
+      if (!pathUser || pathUser.toLowerCase() === state.username.toLowerCase()) {
+        const hc = parsePostCountFromHeader(document);
+        if (hc !== null && (state.expectedPostCount === null || hc > state.expectedPostCount)) {
+          state.expectedPostCount = hc;
+        }
+      }
     }
     const pTotal = state.expectedPostCount !== null ? `/${state.expectedPostCount}` : '';
     const pillItems = [
@@ -3460,6 +3533,9 @@
       isKnownIgItem,
       parsePostItem,
       buildManifestPayload,
+      setCursorOnVariables,
+      createPageLoopGuard,
+      scanDocForProfileAndInitialPosts,
     });
   }
 

@@ -2,13 +2,13 @@
 
 # 📦 Media Manifest Hub
 
-**Local-first visual capture, filtering & archival suite for Instagram, X (Twitter), Pinterest, and Pixiv.**
+**Local-first visual capture, filtering & offline archiving suite for Instagram, X (Twitter), Pinterest, and Pixiv.**
 
 **English** | [简体中文](README_zh.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Extension: MV3](https://img.shields.io/badge/Extension-Chrome%20MV3-0ea5e9.svg)](docs/BUILD.md)
-[![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776ab.svg)](https://www.python.org/)
+[![Extension: MV3](https://img.shields.io/badge/Extension-MV3%20v4.0.1-0ea5e9.svg)](docs/BUILD.md)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776ab.svg)](https://www.python.org/)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/dlany)
 [![Afdian](https://img.shields.io/badge/Afdian-爱发电-946ce6)](https://afdian.com/a/dlany)
 
@@ -16,134 +16,128 @@
 
 ---
 
-## ✨ Highlights
+## ✨ What It Does
 
-- **100% Local-First**: Captures media URLs directly from your active logged-in browser session — zero third-party cloud servers, zero credential uploads ([Privacy Policy](docs/PRIVACY.md)).
-- **Visual Media Picker**: Preview photos, carousels, videos, long-form X Articles, and Pixiv Ugoira/Manga before downloading, with one-click slide picking and bilingual (`EN / 中文`) UI.
-- **Author-First Naming & Incremental Archiving**:
-  - Automatically skips files already archived on disk (`Only New` filter).
-  - **Author-first file naming** for collections: Pixiv Bookmarks (`<author_id>_<author>_YYYY-MM-DD_<pid>` + dedicated Manga subfolders), X Bookmarks/Likes (`@author_...`), and IG Saves (`@author_...`).
-- **Offline Readers Included**: Generates offline `timeline.html` / `timeline.md`, standalone `article.md` + `index.html` for X Articles, and `tags_gallery.html` for searchable Pixiv tags & authors.
+- **100% Local & Private:** Captures directly inside your logged-in browser session — zero third-party servers, zero uploaded cookies or passwords ([Privacy Policy](docs/PRIVACY.md)).
+- **Visual Picker & Filter:** Inspect photos, multi-slide carousels, videos, X long-form Articles, Pinterest sub-boards, and Pixiv Manga/Ugoira/Novels before downloading (`EN / 中文`).
+- **Smart Naming, Timestamps & Dedup:**
+  - **Author-first collection naming:** `@author_YYYY-MM-DD...` for IG Saved & X Bookmarks/Likes; `<author_id>_<author>_YYYY-MM-DD_<wid>` for Pixiv Bookmarks (with per-work folders for Manga & Novels).
+  - **Original timestamps & incremental runs:** Python downloaders write post publish dates to file `mtime`; all modes merge `.mmh_archive_index.json` across batches and support portable **Archive Ledger JSON** (`*_ledger.json`) + **New Only** incremental stop.
+- **Self-Contained Offline Viewers:** Generates searchable offline readers with sort (`Newest / Oldest / By Author`), author filters, and lightbox:
+  - **X:** `timeline.html`, `timeline.md`, and per-article `articles/<dir>/index.html` + `article.md`
+  - **Pixiv:** `gallery.html` (tag cloud + multi-tag filter), `works.md`, `deleted_works.md`, `archive_meta.json`, and `novels/<dir>/index.html`
+  - **IG & Pinterest:** `gallery.html` + `captions.md` (IG) / `pins.md` (Pinterest)
 
 ---
 
 ## 🖼️ Screenshots
 
-### Visual Control Hub & Picker
-![Media Manifest Hub Visual Picker](docs/images/hub-picker-en.png)
-
-### Browser Extension Popup (Standalone & Local Hub Companion)
-![Browser Extension Popup](docs/images/extension-popup.png)
+| Visual Control Hub & Picker | Browser Extension Popup |
+| :---: | :---: |
+| ![Media Manifest Hub Visual Picker](docs/images/hub-picker-en.png) | ![Browser Extension Popup](docs/images/extension-popup.png) |
 
 ---
 
 ## 🌐 Supported Platforms
 
-| Platform | Capturable Content | Archiving & Special Features |
+| Platform | What You Can Capture | Key Archiving Features |
 | :--- | :--- | :--- |
-| **Instagram** | Profile (`Posts` / `Reels` / `Tagged`), Saved collections | Auto-splits category subfolders; Author-first naming for Saved items; skips carousels/video clips cleanly via GraphQL metadata |
-| **X / Twitter** | Timeline, Replies, Reposts, Bookmarks, Likes, Long Articles | `:orig` images, 1080p MP4 (via direct stream / `yt-dlp`), offline `timeline.html`/`timeline.md`, Article reader, cross-folder copy diagnostics |
-| **Pinterest** | Saved Pins, Created Pins, Boards & **multi-level nested sections** | Preserves nested board directory hierarchy, original resolution lookup, clean metadata-backed naming |
-| **Pixiv** | Artist Works, Bookmarks (`Public` / `Private`), Illust / Manga / Ugoira | Preserves full Pixiv tags & `tags_gallery.html`, groups Manga works into dedicated folders, auto-converts **Ugoira** to **MP4** (with `ffmpeg` in Local Hub) |
+| **Instagram** | Profile (`Posts` / `Reels` / `Tagged`), Personal `Saved` collections | Auto-split subfolders (`posts/`, `reels/`, `tagged/`, `saved/<col>/`), per-slide carousel picking, real MP4 resolution for Reels, `captions.md` + `gallery.html` |
+| **X / Twitter** | Timeline (`Posts` / `Replies` / `Reposts` / `Articles`), `Bookmarks` folders, `Likes` | `:orig` images, 1080p MP4 (direct + `yt-dlp`), strict own-tweet filtering, full Draft.js **X Article** capture (`index.html` + `article.md` + `assets/`), offline `timeline.html` & cross-folder diagnostics |
+| **Pinterest** | Current Board, **Nested Sub-Boards / Sections**, Saved & Created (`_saved` / `_created`) | Preserves nested `Board/Section/` folder trees, `originals` lookup with PNG/JPG/WebP CDN fallback, MP4 & HLS video pins, ad filtering, `pins.md` + `gallery.html` |
+| **Pixiv** | Artist Works & Bookmarks (`Public` / `Private`), Illust / Manga / Ugoira / Novel | Full tag preservation & `gallery.html` tag cloud, Manga subfolders, offline Novel reader, **Ugoira → MP4** (`WebCodecs` in browser or `ffmpeg` in Local Hub), deleted/masked tracking (`deleted_works.md`) |
 
 ---
 
-## 🚀 Two Ways to Use
+## 🚀 Choose Your Mode
 
-| Capability | Mode A: MV3 Browser Extension (Standalone) | Mode B: Local Control Hub + Userscripts / Extension |
+| Feature | Mode A: MV3 Browser Extension *(Standalone)* | Mode B: Local Hub (`start.bat`) + Userscripts / Extension |
 | :--- | :---: | :---: |
-| **Zero backend / No Python install** | ✅ Yes | ❌ Requires Python 3.9+ |
-| **Pick target download folder** | ✅ File System Access API / Browser Downloads | ✅ Saved directly to workspace disk |
-| **X High-Bitrate Video (`yt-dlp`)** | Direct MP4 stream fallback | ✅ Full HLS/1080p merge |
-| **Pixiv Ugoira → MP4** | ✅ Built-in WebCodecs MP4 / GIF *(ZIP only as fallback)* | ✅ Lossless-quality MP4 synthesis (`ffmpeg`) |
-| **Incremental skip on disk** | ✅ Tracked per folder / IndexedDB | ✅ Full real-time disk scan (`mmh_archive_index.json`) |
+| **Zero setup (no Python needed)** | ✅ Ready in browser | ❌ Requires Python 3.10+ |
+| **Direct folder download (0 popups)** | ✅ Folder Picker (Chromium) / Single ZIP (Firefox) | ✅ Saves straight to disk (`downloader/<Platform>/`) |
+| **X HLS streams & live replays** | Direct MP4 streams | ✅ Full `yt-dlp` merge |
+| **Pixiv Ugoira → MP4** | ✅ Browser WebCodecs MP4 / GIF *(ZIP fallback)* | ✅ `ffmpeg` lossless-quality MP4 |
+| **Incremental dedup** | `.mmh_archive_index.json` + IndexedDB Ledger JSON | Full disk scan + `.mmh_archive_index.json` + Ledger JSON |
 
-> **Best of both worlds:** If you install the MV3 Extension **and** run `start.bat` / `start.sh`, the extension automatically switches to **Local Hub Companion Mode**, unlocking `yt-dlp` and `ffmpeg` transparently.
+> **Automatic Companion Upgrade:** If you install the MV3 Extension **and** run `start.bat` / `start.sh`, clicking **Send to Hub** auto-detects `http://127.0.0.1:18765/` and upgrades to Local Hub mode automatically.
 
 ---
 
-### Mode A — MV3 Browser Extension (Recommended for Most Users)
+### Mode A — MV3 Browser Extension (Recommended)
 
-1. Build the extension bundle from source (Node.js 18+):
+1. Build the extension bundles from source (**Node.js 18+**):
    ```bash
-   node scripts/build.mjs --target chrome
+   node scripts/build.mjs
    ```
-2. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select `dist/chrome/`.
-3. Browse to Instagram, X, Pinterest, or Pixiv → use the floating capture panel → click **Send to Hub** to open the built-in visual picker and download directly to a chosen folder.
+   *(Pre-built zip packages can also be produced via `python scripts/package_release.py`.)*
+2. **Load in Browser:**
+   - **Chrome / Edge / Brave:** Open `chrome://extensions` (or `edge://extensions`), enable **Developer mode**, click **Load unpacked**, and select `dist/extension-chromium/`.
+   - **Firefox:** Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** → select `dist/extension-firefox/manifest.json` (or install the signed `.xpi`).
+3. **Archive in 3 Steps:**
+   1. Open Instagram, X, Pinterest, or Pixiv and use the floating capture panel (**1. Fetch**).
+   2. Click **2. Send to Hub** to open the built-in visual Picker (`picker.html`).
+   3. Uncheck any slides you don't want, optionally enable **Use Ledger** or **Split folders**, pick a save folder (or ZIP), and click **Start Download**.
 
-> See [docs/BUILD.md](docs/BUILD.md) for Firefox / Edge MV3 build targets and release packaging commands.
+> See [docs/BUILD.md](docs/BUILD.md) for Firefox AMO reproducible build & packaging details.
 
 ---
 
 ### Mode B — Local Control Hub (`start.bat` / `start.sh`) + Userscripts
 
-1. **Install Prerequisites** (one-time):
-   - **Python 3.9+**: [python.org](https://www.python.org/downloads/) (check *Add Python to PATH* on Windows)
-   - **ffmpeg** & **yt-dlp** *(recommended for X HLS video & Pixiv Ugoira MP4)*:
+1. **Install Prerequisites (one-time):**
+   - **Python 3.10+**: [python.org](https://www.python.org/downloads/) *(check "Add Python to PATH" on Windows)*
+   - **ffmpeg** & **yt-dlp** *(recommended for X HLS videos & Pixiv Ugoira MP4)*:
      - Windows: `winget install Gyan.FFmpeg yt-dlp.yt-dlp`
      - macOS: `brew install ffmpeg yt-dlp`
      - Linux (Debian/Ubuntu): `sudo apt install ffmpeg && python3 -m pip install -U yt-dlp`
-
-2. **Install Tampermonkey Userscripts** (or use the MV3 extension in Companion mode):
-   Click any link below with [Tampermonkey](https://www.tampermonkey.net/) installed:
-   - [Install IG Archiver](https://raw.githubusercontent.com/dlany2111/IG_Archiver/main/userscript/ig-archiver.user.js)
-   - [Install X Archiver](https://raw.githubusercontent.com/dlany2111/IG_Archiver/main/userscript/x-archiver.user.js)
-   - [Install Pinterest Archiver](https://raw.githubusercontent.com/dlany2111/IG_Archiver/main/userscript/pinterest-archiver.user.js)
-   - [Install Pixiv Archiver](https://raw.githubusercontent.com/dlany2111/IG_Archiver/main/userscript/pixiv-archiver.user.js)
-
-3. **Start the Hub**:
-   - Windows: Double-click [`start.bat`](start.bat) (optional `-DataDir D:\MediaArchive`)
-   - macOS / Linux: Run `./start.sh` ([`start.sh`](start.sh))
-   - Your browser opens **`http://127.0.0.1:8765/`** automatically.
-
-4. **Capture & Archive**:
-   - On any supported page, click **1. Fetch** in the floating panel → **2. Send to Hub**.
-   - In the Control Hub (`picker/index.html`), filter/uncheck unwanted slides, choose folder options, and click **Archive**.
+2. **Install Userscripts** *(skip if using the MV3 Extension in Companion mode)*:
+   With [Tampermonkey](https://www.tampermonkey.net/) installed, click to install:
+   - [IG Archiver](https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/ig-archiver.user.js) · [X Archiver](https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/x-archiver.user.js) · [Pinterest Archiver](https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/pinterest-archiver.user.js) · [Pixiv Archiver](https://raw.githubusercontent.com/DylanYu314/IG_Archiver/main/userscript/pixiv-archiver.user.js)
+   *(Or install directly from the running Hub at `http://127.0.0.1:18765/userscript/<name>.user.js`.)*
+3. **Start Local Hub:**
+   - **Windows:** Double-click [`start.bat`](start.bat) (or run `python downloader/serve.py --data-dir D:\MediaArchive`)
+   - **macOS / Linux:** Run [`./start.sh`](start.sh)
+   - Your browser opens **`http://127.0.0.1:18765/`** automatically.
+4. **Fetch & Archive:** Click **1. Fetch** in the site panel → **2. Send to Hub** → pick slides & click **Start Download**. Live terminal logs, 1-click **Retry Failed**, and **Open Folder** are built in.
 
 ---
 
 <details>
-<summary><b>⚙️ Offline CLI Mode & Downloader Flags (Optional)</b></summary>
+<summary><b>⚙️ Offline CLI Downloaders (Optional)</b></summary>
 
-Each platform downloader can also run directly on an exported `.json` manifest without starting the web Hub:
+Each Python downloader can run standalone on any exported manifest `.json`:
 
 ```bash
-python downloader/ig_download.py         ig_manifest.json         --split-folders
-python downloader/x_download.py          x_manifest.json          --export-mode all --image-size orig
-python downloader/pinterest_download.py  pinterest_manifest.json  --split-boards --size orig
-python downloader/pixiv_download.py      pixiv_manifest.json      --split-folders --ugoira-format mp4 --export-meta
+python downloader/ig_download.py         ig_manifest.json         --split-folders --save-captions
+python downloader/x_download.py          x_manifest.json          --export-mode html --image-size orig --split-folders
+python downloader/pinterest_download.py  pinterest_manifest.json  --split-folders --save-metadata
+python downloader/pixiv_download.py      pixiv_manifest.json      --split-folders --ugoira-format mp4 --save-metadata
 ```
 
-Common flags: `--dry-run`, `--force`, `--dir <output_path>`, `--cookies-from-browser chrome|edge|firefox`, `--delay <seconds>`.
+Shared flags: `--dry-run`, `--force`, `--only-codes id1,id2`, `--out-dir <path>`, `--use-ledger`, `--ledger-file <path>`, `--lang en|zh` (plus `--cookies-from-browser chrome|edge|firefox` on IG/X).
 
 </details>
 
 ---
 
-## 📁 Project Structure
+## 📁 Project Structure & Tests
 
 ```text
 IG_Archiver/
 ├── src/
-│   ├── extension/          # MV3 background worker, popup UI, IndexedDB & file writer
-│   ├── platforms/          # Shared platform adapters (ig, x, pinterest, pixiv)
-│   └── shared/             # Shared runtime helpers compiled by build.mjs
-├── userscript/             # Built Tampermonkey userscripts for all 4 platforms
-├── downloader/             # Local Control Hub server (serve.py) & Python downloaders
-├── picker/                 # Shared Visual Picker HTML/CSS/JS UI
-├── scripts/                # Build & release scripts (build.mjs, package_release.py)
-├── docs/                   # Build guide, Privacy Policy, and screenshots
-├── tests/                  # Automated unit & end-to-end test suite
-├── start.bat / start.sh    # One-click Local Control Hub launchers
-├── ROADMAP.md              # Project milestones & release history
-└── LICENSE                 # MIT License
+│   ├── extension/        # MV3 worker, content bridge, IndexedDB store, folder/ZIP downloader & exporters
+│   ├── platforms/        # Single-source capture cores (ig, x, pinterest, pixiv) & platforms.config.mjs
+│   └── shared/           # Shared transport layer compiled into both extension & userscripts
+├── userscript/           # Generated Tampermonkey scripts (built from src/)
+├── picker/               # Visual Control Hub UI (shared with extension picker.html/picker.js)
+├── downloader/           # serve.py (v3.5) + archive_helpers.py + 4 platform Python downloaders
+├── scripts/              # build.mjs, package_release.py, generate_icons.py
+├── docs/                 # BUILD.md, PRIVACY.md, screenshots
+├── tests/                # 55 automated unit & E2E tests
+└── start.bat / start.sh  # Local Hub launchers
 ```
 
----
-
-## 🧪 Automated Verification
-
-Verify shared source parity, extension builds, and Python downloader logic:
+Verify single-source parity and run all **55** automated tests:
 
 ```bash
 node scripts/build.mjs --check
@@ -152,18 +146,13 @@ python -m unittest discover -s tests -p "test_*.py" -v
 
 ---
 
-## ☕ Support & Roadmap
+## ☕ Support & Links
 
-- Project history & milestones: [ROADMAP.md](ROADMAP.md)
-- Build & packaging guide: [docs/BUILD.md](docs/BUILD.md)
-- Privacy guarantee: [docs/PRIVACY.md](docs/PRIVACY.md)
-
-If **Media Manifest Hub** saves you time, feel free to support development:
-- **Ko-fi**: https://ko-fi.com/dlany
-- **Afdian (爱发电)**: https://afdian.com/a/dlany
+- **Roadmap:** [ROADMAP.md](ROADMAP.md) · **Build Guide:** [docs/BUILD.md](docs/BUILD.md) · **Privacy:** [docs/PRIVACY.md](docs/PRIVACY.md)
+- **Ko-fi:** https://ko-fi.com/dlany · **Afdian (爱发电):** https://afdian.com/a/dlany
 
 ---
 
 ## ⚠️ Disclaimer
 
-This project is intended solely for personal archival of publicly accessible content and your own bookmarked/liked collections. Users are responsible for complying with each platform's Terms of Service and respecting creators' copyrights.
+Intended strictly for personal backup of publicly accessible content and your own saved/bookmarked items. Users are responsible for complying with platform Terms of Service and respecting creators' copyrights.

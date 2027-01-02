@@ -237,23 +237,101 @@
       : memDownloaded.get(key) || null;
     return {
       ids: Array.isArray(rec?.ids) ? rec.ids.map(String) : [],
+      timestamps: Array.isArray(rec?.timestamps)
+        ? rec.timestamps.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0)
+        : [],
       updated_at: rec?.updated_at || 0,
     };
   }
 
-  async function addDownloadedIds(platform, username, newIds) {
+  async function addDownloadedIds(platform, username, newIds, newTimestamps = []) {
+    const plat = normalizePlatform(platform);
+    const def = (PLATFORM_TAGS[plat] || PLATFORM_TAGS.instagram).defaultUser;
+    const cleanUser = sanitizeUsername(username, def);
     const clean = Array.from(new Set((Array.isArray(newIds) ? newIds : []).map((x) => String(x || '').trim()).filter(Boolean)));
-    if (clean.length === 0) return;
-    const key = makeDownloadKey(platform, username);
-    const existing = await getDownloadedIds(platform, username);
+    const cleanTs = Array.from(
+      new Set((Array.isArray(newTimestamps) ? newTimestamps : []).map((x) => Math.floor(Number(x))).filter((n) => Number.isFinite(n) && n > 0))
+    );
+    if (clean.length === 0 && cleanTs.length === 0) return;
+    const key = makeDownloadKey(plat, cleanUser);
+    const existing = await getDownloadedIds(plat, cleanUser);
     const merged = Array.from(new Set([...existing.ids, ...clean]));
-    const rec = { key, ids: merged, updated_at: Date.now() / 1000 };
+    const mergedTs = Array.from(new Set([...existing.timestamps, ...cleanTs]));
+    const rec = { key, platform: plat, username: cleanUser, ids: merged, timestamps: mergedTs, updated_at: Date.now() / 1000 };
     const db = await openDb();
     if (!db) {
       memDownloaded.set(key, rec);
       return;
     }
     await idbTx(db, STORE_DOWNLOADED, 'readwrite', (store) => store.put(rec));
+  }
+
+  async function exportLedgerBundle(filterPlatform = '', filterUsername = '') {
+    const db = await openDb();
+    const rows = db
+      ? await idbTx(db, STORE_DOWNLOADED, 'readonly', (store) => store.getAll())
+      : Array.from(memDownloaded.values());
+    const wantKey = filterPlatform && filterUsername ? makeDownloadKey(filterPlatform, filterUsername) : '';
+    const accounts = {};
+    for (const r of Array.isArray(rows) ? rows : []) {
+      if (!r || !r.key) continue;
+      if (wantKey && r.key !== wantKey) continue;
+      const parts = String(r.key).split(':');
+      const plat = normalizePlatform(r.platform || parts[0] || 'instagram');
+      const user = String(r.username || parts.slice(1).join(':') || 'archive');
+      const ids = Array.isArray(r.ids) ? Array.from(new Set(r.ids.map(String))).sort() : [];
+      const timestamps = Array.isArray(r.timestamps)
+        ? Array.from(new Set(r.timestamps.map((x) => Math.floor(Number(x))).filter((n) => Number.isFinite(n) && n > 0))).sort((a, b) => a - b)
+        : [];
+      if (ids.length === 0 && timestamps.length === 0) continue;
+      accounts[r.key] = {
+        platform: plat,
+        username: user,
+        ids,
+        timestamps,
+        updated_at: r.updated_at ? new Date(r.updated_at * 1000).toISOString() : '',
+      };
+    }
+    return {
+      schema_version: 1,
+      tool: 'MediaManifestHub',
+      exported_at: new Date().toISOString(),
+      accounts,
+    };
+  }
+
+  async function importLedgerBundle(payload) {
+    if (!payload || typeof payload !== 'object') {
+      return { accounts_imported: 0, ids_added: 0, timestamps_added: 0 };
+    }
+    const candidates = [];
+    if (payload.accounts && typeof payload.accounts === 'object') {
+      for (const val of Object.values(payload.accounts)) {
+        if (val && typeof val === 'object') candidates.push(val);
+      }
+    } else if (payload.platform && payload.username) {
+      candidates.push(payload);
+    }
+    let accountsImported = 0;
+    let idsAdded = 0;
+    let tsAdded = 0;
+    for (const ent of candidates) {
+      const plat = normalizePlatform(ent.platform);
+      const user = String(ent.username || '').trim();
+      if (!user) continue;
+      const prev = await getDownloadedIds(plat, user);
+      const prevIds = new Set(prev.ids);
+      const prevTs = new Set(prev.timestamps);
+      const inIds = Array.isArray(ent.ids) ? ent.ids.map((x) => String(x || '').trim()).filter(Boolean) : [];
+      const inTs = Array.isArray(ent.timestamps)
+        ? ent.timestamps.map((x) => Math.floor(Number(x))).filter((n) => Number.isFinite(n) && n > 0)
+        : [];
+      await addDownloadedIds(plat, user, inIds, inTs);
+      accountsImported += 1;
+      for (const x of inIds) if (!prevIds.has(x)) idsAdded += 1;
+      for (const t of inTs) if (!prevTs.has(t)) tsAdded += 1;
+    }
+    return { accounts_imported: accountsImported, ids_added: idsAdded, timestamps_added: tsAdded };
   }
 
   async function clearDownloadedIds(platform, username) {
@@ -281,6 +359,8 @@
     getDownloadedIds,
     addDownloadedIds,
     clearDownloadedIds,
+    exportLedgerBundle,
+    importLedgerBundle,
     resetMemoryForTests,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : self);

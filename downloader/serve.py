@@ -34,6 +34,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+try:
+    from archive_helpers import (
+        clear_account_ledger,
+        export_ledger_bundle,
+        import_ledger_bundle,
+        load_account_ledger,
+    )
+except ImportError:
+    from downloader.archive_helpers import (
+        clear_account_ledger,
+        export_ledger_bundle,
+        import_ledger_bundle,
+        load_account_ledger,
+    )
+
 HUB_VERSION = "3.5"
 MEDIA_EXTS = {
     ".jpg", ".jpeg", ".png", ".webp", ".gif",
@@ -68,6 +83,7 @@ DATA_DIR: Path | None = None
 BIN_DIR: Path | None = None
 CONFIG_FILE: Path | None = None
 DESKTOP_MODE: bool = False
+USE_LEDGER: bool = False
 ACTIVE_SERVER: ThreadingHTTPServer | None = None
 TOOL_INSTALL_STATE: dict[str, dict] = {}
 
@@ -189,6 +205,7 @@ def save_hub_config() -> None:
         CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "data_dir": str(DATA_DIR.expanduser().resolve()) if DATA_DIR is not None else "",
+            "use_ledger": bool(USE_LEDGER),
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
         CONFIG_FILE.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -333,6 +350,12 @@ def scan_local_archive(platform: str, username: str) -> dict[str, set]:
                         found_ids.add(m.group(1))
     except Exception:
         pass
+    if USE_LEDGER:
+        lpath = get_archive_root() / "_ledger" / f"{plat}_{safe_user}.json"
+        l_ids, l_ts = load_account_ledger(lpath)
+        found_ids |= l_ids
+        if plat == "instagram":
+            found_ts |= l_ts
     return {"ids": found_ids, "timestamps": found_ts}
 
 
@@ -686,6 +709,12 @@ def build_downloader_cmd(
     if out_dir is not None:
         cmd.extend(["--out-dir", str(out_dir)])
 
+    ledger_file = str(opts.get("ledger_file") or "").strip()
+    if ledger_file:
+        cmd.extend(["--ledger-file", ledger_file])
+    if bool(opts.get("use_ledger", USE_LEDGER)):
+        cmd.append("--use-ledger")
+
     lang = str(opts.get("lang") or "").strip().lower()
     if lang in ("zh", "en"):
         cmd.extend(["--lang", lang])
@@ -707,9 +736,14 @@ def launch_job(
     job_id = uuid.uuid4().hex[:12]
     manifest_file = get_temp_manifest_dir() / f"{platform}_{username}_hub_{job_id}_manifest.json"
     custom_out = (get_archive_root() / cfg["folder"] / username) if DATA_DIR is not None else None
+    job_opts = dict(opts)
+    if not job_opts.get("ledger_file"):
+        job_opts["ledger_file"] = str(get_archive_root() / "_ledger" / f"{platform}_{username}.json")
+    if "use_ledger" not in job_opts:
+        job_opts["use_ledger"] = USE_LEDGER
 
     cmd, err_msg = build_downloader_cmd(
-        platform, manifest_file, opts, only_codes=only_codes, out_dir=custom_out
+        platform, manifest_file, job_opts, only_codes=only_codes, out_dir=custom_out
     )
     if err_msg:
         raise FileNotFoundError(err_msg)
@@ -994,6 +1028,7 @@ def build_handler(port: int):
                         "ok": True,
                         "hub_version": HUB_VERSION,
                         "desktop_mode": DESKTOP_MODE,
+                        "use_ledger": bool(USE_LEDGER),
                         "extension_ready": True,
                         "data_dir": str(get_archive_root()),
                         "is_custom_data_dir": DATA_DIR is not None,
@@ -1016,9 +1051,25 @@ def build_handler(port: int):
                         "default_data_dir": str(DOWNLOADER_DIR.resolve()),
                         "is_custom_data_dir": DATA_DIR is not None,
                         "desktop_mode": DESKTOP_MODE,
+                        "use_ledger": bool(USE_LEDGER),
                         "bin_dir": str(get_managed_bin_dir()) if get_managed_bin_dir() else "",
                     },
                 )
+                return
+
+            if path == "/api/ledger/export":
+                f_plat = str((qs.get("platform") or [""])[0]).strip().lower()
+                f_user = str((qs.get("username") or [""])[0]).strip()
+                if f_plat:
+                    f_plat = normalize_platform(f_plat)
+                bundle = export_ledger_bundle(get_archive_root() / "_ledger", f_plat, f_user)
+                raw = json.dumps(bundle, ensure_ascii=False, indent=2).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="mmh_archive_ledger.json"')
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
                 return
 
             if path == "/api/tools/status":
@@ -1376,8 +1427,25 @@ def build_handler(port: int):
                 return
 
             if path == "/api/settings":
-                global DATA_DIR
+                global DATA_DIR, USE_LEDGER, CONFIG_FILE
                 body = self._read_json_body() or {}
+                if "use_ledger" in body and len(body) == 1:
+                    USE_LEDGER = bool(body["use_ledger"])
+                    if CONFIG_FILE is None:
+                        CONFIG_FILE = get_archive_root() / ".mmh_hub_config.json"
+                    save_hub_config()
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "data_dir": str(get_archive_root()),
+                            "is_custom_data_dir": DATA_DIR is not None,
+                            "use_ledger": bool(USE_LEDGER),
+                        },
+                    )
+                    return
+                if "use_ledger" in body:
+                    USE_LEDGER = bool(body["use_ledger"])
                 if body.get("reset_default"):
                     DATA_DIR = None
                     save_hub_config()
@@ -1387,6 +1455,7 @@ def build_handler(port: int):
                             "ok": True,
                             "data_dir": str(get_archive_root()),
                             "is_custom_data_dir": False,
+                            "use_ledger": bool(USE_LEDGER),
                         },
                     )
                     return
@@ -1402,8 +1471,31 @@ def build_handler(port: int):
                         "ok": True,
                         "data_dir": str(get_archive_root()),
                         "is_custom_data_dir": True,
+                        "use_ledger": bool(USE_LEDGER),
                     },
                 )
+                return
+
+            if path == "/api/ledger/import":
+                body = self._read_json_body()
+                if not isinstance(body, dict):
+                    self._send_json(400, {"ok": False, "error": "Invalid JSON ledger payload"})
+                    return
+                res_imp = import_ledger_bundle(get_archive_root() / "_ledger", body)
+                self._send_json(200, {"ok": True, **res_imp})
+                return
+
+            if path == "/api/ledger/clear":
+                body = self._read_json_body() or {}
+                raw_user = str(body.get("username") or "").strip()
+                if not raw_user or ".." in raw_user or "/" in raw_user or "\\" in raw_user:
+                    self._send_json(400, {"ok": False, "error": "Invalid username"})
+                    return
+                plat = normalize_platform(body.get("platform"))
+                cfg = PLATFORM_CONFIG[plat]
+                safe_u = sanitize_username(raw_user, fallback=cfg["default_user"])
+                cleared = clear_account_ledger(get_archive_root() / "_ledger" / f"{plat}_{safe_u}.json")
+                self._send_json(200, {"ok": True, "cleared": cleared, "platform": plat, "username": safe_u})
                 return
 
             if path == "/api/tools/install":
@@ -1427,8 +1519,13 @@ def build_handler(port: int):
                 if not user_root.is_relative_to(platform_root):
                     self._send_json(403, {"ok": False, "error": "Invalid path"})
                     return
-                reader_name = "gallery.html" if platform == "pixiv" else "timeline.html"
+                reader_name = "timeline.html" if platform == "x" else "gallery.html"
                 reader_file = (user_root / reader_name).resolve()
+                if not reader_file.is_file() and platform != "x":
+                    alt = (user_root / "timeline.html").resolve()
+                    if alt.is_relative_to(user_root) and alt.is_file():
+                        reader_file = alt
+                        reader_name = "timeline.html"
                 if not reader_file.is_relative_to(user_root) or not reader_file.is_file():
                     self._send_json(404, {"ok": False, "error": f"{reader_name} not found yet"})
                     return
@@ -1507,9 +1604,17 @@ def main():
     args = parser.parse_args()
 
     DESKTOP_MODE = bool(args.desktop)
+    global USE_LEDGER
     if args.config:
         CONFIG_FILE = Path(args.config).expanduser().resolve()
+    else:
+        default_cfg = (Path(args.data_dir).expanduser().resolve() if args.data_dir else DOWNLOADER_DIR) / ".mmh_hub_config.json"
+        if default_cfg.is_file():
+            CONFIG_FILE = default_cfg
+    if CONFIG_FILE is not None:
         saved = load_hub_config(CONFIG_FILE)
+        if "use_ledger" in saved:
+            USE_LEDGER = bool(saved["use_ledger"])
         saved_dir = str(saved.get("data_dir") or "").strip()
         if saved_dir and not args.data_dir:
             cand, err = validate_custom_data_dir(saved_dir)

@@ -30,6 +30,25 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
+try:
+    from archive_helpers import (
+        apply_post_mtime,
+        load_account_ledger,
+        record_account_ledger,
+        render_media_gallery_html,
+        resolve_ledger_file,
+        sync_smart_ledger_copy,
+    )
+except ImportError:
+    from downloader.archive_helpers import (
+        apply_post_mtime,
+        load_account_ledger,
+        record_account_ledger,
+        render_media_gallery_html,
+        resolve_ledger_file,
+        sync_smart_ledger_copy,
+    )
+
 BASE_DIR = Path(__file__).resolve().parent
 IMAGE_EXTS = (".jpg", ".jpeg", ".webp", ".png", ".heic")
 VIDEO_EXTS = (".mp4", ".mov", ".webm", ".mkv")
@@ -392,6 +411,7 @@ def build_tasks(
         "upgraded_embed_to_ytdlp": 0,
         "expired_urls": 0,
         "expiring_soon_urls": 0,
+        "code_timestamps": {},
     }
     now_utc = datetime.now(timezone.utc)
 
@@ -403,6 +423,15 @@ def build_tasks(
         code = post["shortcode"]
         if only_codes is not None and code not in only_codes:
             continue
+
+        raw_ts = post.get("taken_at")
+        eff_ts = (
+            raw_ts
+            if isinstance(raw_ts, (int, float)) and not isinstance(raw_ts, bool) and raw_ts > 0
+            else estimate_ts_from_pk(post.get("pk"))
+        )
+        if eff_ts:
+            stats["code_timestamps"][code] = eff_ts
 
         sources = post.get("sources") or ["post"]
         product_type = post.get("product_type") or ""
@@ -433,6 +462,7 @@ def build_tasks(
             and media_list[0].get("type") == "video"
         ):
             if has_existing_ytdlp_on_disk(out_dir, code):
+                apply_post_mtime(find_existing_ytdlp_video(out_dir, code), eff_ts)
                 stats["skipped_existing_ytdlp"] += 1
                 continue
 
@@ -546,8 +576,14 @@ def filter_pending_ytdlp(reel_items, force: bool = False):
     return pending, skipped
 
 
-def run_ytdlp_reels(reel_items, args, msg):
+def run_ytdlp_reels(reel_items, args, msg, code_timestamps=None):
     pending, skipped = filter_pending_ytdlp(reel_items, force=args.force)
+    ts_map = code_timestamps if isinstance(code_timestamps, dict) else {}
+    pending_codes = {it[0] for it in pending}
+    for item in reel_items:
+        c_id, c_dir = item[0], item[1]
+        if c_id not in pending_codes and c_id in ts_map:
+            apply_post_mtime(find_existing_ytdlp_video(c_dir, c_id), ts_map[c_id])
 
     print(
         msg["reels_header"].format(
@@ -623,6 +659,9 @@ def run_ytdlp_reels(reel_items, args, msg):
         new_files = sorted(after_files - before_files)
         if new_files:
             record_ytdlp_downloaded_files(out_dir, code, new_files)
+            post_ts = ts_map.get(code)
+            for fn in new_files:
+                apply_post_mtime(out_dir / fn, post_ts)
 
         combined = f"{res.stdout}\n{res.stderr}".lower()
         if res.returncode != 0:
@@ -706,7 +745,7 @@ def run_ytdlp_reels(reel_items, args, msg):
 
 
 def export_captions_markdown(
-    manifest_path: Path, out_root: Path, split_folders: bool
+    manifest_path: Path, out_root: Path, split_folders: bool, lang: str = "zh"
 ) -> tuple[Path, int, int]:
     out_root.mkdir(parents=True, exist_ok=True)
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -774,6 +813,7 @@ def export_captions_markdown(
     ]
     total_posts = 0
     with_caption = 0
+    gallery_items: list[dict] = []
 
     for post in merged_posts:
         media_list = post.get("media") or []
@@ -839,23 +879,39 @@ def export_captions_markdown(
             found_files.append((yt_vid, "video"))
 
         if found_files:
+            gal_files = []
             for f_path, mtype in found_files:
                 try:
                     rel = f_path.relative_to(out_root).as_posix()
                 except ValueError:
                     rel = f_path.name
+                gal_files.append({"rel": rel, "type": mtype})
                 encoded_rel = urllib.parse.quote(rel, safe="/")
                 if mtype == "image":
                     lines.append(f"![{f_path.name}](./{encoded_rel})")
                 else:
                     lines.append(f"- 🎬 [{f_path.name}](./{encoded_rel})")
             lines.append("")
+            gallery_items.append({
+                "id": code,
+                "author": f"@{owner_username}" if owner_username else "",
+                "group": collection_name or ("Reels" if "reel" in sources else ("Saved" if is_saved_only else "Posts")),
+                "taken_at": ts if isinstance(ts, (int, float)) else 0,
+                "title": caption.splitlines()[0][:80] if caption else f"@{owner_username or username} · {code}",
+                "text": caption,
+                "url": ig_url,
+                "files": gal_files,
+            })
 
         lines.append("---")
         lines.append("")
 
     md_path = out_root / "captions.md"
     md_path.write_text("\n".join(lines), encoding="utf-8")
+    (out_root / "gallery.html").write_text(
+        render_media_gallery_html(platform="instagram", account=username, items=gallery_items, lang=lang),
+        encoding="utf-8",
+    )
     return md_path, total_posts, with_caption
 
 
@@ -903,6 +959,8 @@ def main():
         default="",
         help="Optional custom output directory (default: downloader/IG/<username>)",
     )
+    parser.add_argument("--use-ledger", action="store_true", help="Skip IDs already in archive ledger JSON")
+    parser.add_argument("--ledger-file", default="", help="Optional custom archive ledger JSON file")
     parser.add_argument(
         "--lang", choices=["zh", "en"], default=lang, help=msg["arg_lang"]
     )
@@ -952,6 +1010,35 @@ def main():
             flush=True,
         )
 
+    code_ts = stats.get("code_timestamps") or {}
+    ledger_path = resolve_ledger_file(args.ledger_file, BASE_DIR, out_root, "instagram", username)
+    ledger_ids, ledger_ts = load_account_ledger(ledger_path) if (args.use_ledger and not args.force) else (set(), set())
+
+    def _in_ig_ledger(c: str) -> bool:
+        if c in ledger_ids:
+            return True
+        ts_val = code_ts.get(c)
+        return isinstance(ts_val, (int, float)) and int(ts_val) in ledger_ts
+
+    ledger_d_skip = 0
+    ledger_r_skip = 0
+    if args.use_ledger and not args.force:
+        kept_direct = []
+        for t in direct_tasks:
+            if _in_ig_ledger(t[5]) and find_existing_media(t[1], t[2], t[3]) is None:
+                ledger_d_skip += 1
+            else:
+                kept_direct.append(t)
+        direct_tasks = kept_direct
+
+        kept_reels = []
+        for it in reel_items:
+            if _in_ig_ledger(it[0]) and not has_existing_ytdlp_on_disk(it[1], it[0]):
+                ledger_r_skip += 1
+            else:
+                kept_reels.append(it)
+        reel_items = kept_reels
+
     if args.dry_run:
         direct_existing = (
             0
@@ -963,10 +1050,11 @@ def main():
             )
         )
         direct_pending = len(direct_tasks) - direct_existing
+        direct_existing += ledger_d_skip
         ytdlp_pending, ytdlp_skipped = filter_pending_ytdlp(
             reel_items, force=args.force
         )
-        ytdlp_skipped += stats["skipped_existing_ytdlp"]
+        ytdlp_skipped += stats["skipped_existing_ytdlp"] + ledger_r_skip
         print(
             msg["dry_run_summary"].format(
                 dp=direct_pending,
@@ -985,7 +1073,9 @@ def main():
                 "pending": direct_pending + len(ytdlp_pending),
                 "total": len(direct_tasks)
                 + len(reel_items)
-                + stats["skipped_existing_ytdlp"],
+                + stats["skipped_existing_ytdlp"]
+                + ledger_d_skip
+                + ledger_r_skip,
                 "failed_codes": [],
                 "error_tags": ["url_expired"] if stats["expired_urls"] > 0 else [],
             }
@@ -993,21 +1083,28 @@ def main():
         return
 
     d_ok = d_skip = d_err = 0
+    d_skip += ledger_d_skip
     failed_items: list[str] = []
     failed_codes: list[str] = []
     error_tags: set[str] = set()
+    succeeded_codes: set[str] = set()
 
     if args.only in ("all", "direct") and direct_tasks:
         print(msg["cdn_start"].format(w=args.workers), flush=True)
         with ThreadPoolExecutor(max_workers=args.workers) as ex:
-            futures = [ex.submit(download_one_cdn, t) for t in direct_tasks]
+            futures = {ex.submit(download_one_cdn, t): (t[1], code_ts.get(t[5])) for t in direct_tasks}
             for fut in as_completed(futures):
+                task_dir, task_ts = futures[fut]
                 status, name, err_msg, code = fut.result()
                 if status == "ok":
+                    apply_post_mtime(task_dir / name, task_ts)
                     d_ok += 1
+                    succeeded_codes.add(code)
                     print(msg["cdn_ok"].format(name=name), flush=True)
                 elif status == "skip":
+                    apply_post_mtime(task_dir / name, task_ts)
                     d_skip += 1
+                    succeeded_codes.add(code)
                 else:
                     d_err += 1
                     failed_items.append(f"{name} -> {err_msg}")
@@ -1025,18 +1122,26 @@ def main():
     r_ok = r_skip = r_err = r_rem = 0
     if args.only in ("all", "reels") and reel_items:
         r_ok, r_skip, r_err, r_rem, r_fail_codes, r_tags = run_ytdlp_reels(
-            reel_items, args, msg
+            reel_items, args, msg, code_timestamps=code_ts
         )
+        r_fail_set = set(r_fail_codes)
+        for it in reel_items:
+            if it[0] not in r_fail_set:
+                succeeded_codes.add(it[0])
         for c in r_fail_codes:
             if c not in failed_codes:
                 failed_codes.append(c)
         error_tags.update(r_tags)
 
-    r_skip += stats["skipped_existing_ytdlp"]
+    r_skip += stats["skipped_existing_ytdlp"] + ledger_r_skip
+    succeeded_ts = [code_ts[c] for c in succeeded_codes if c in code_ts and isinstance(code_ts[c], (int, float))]
+    if args.only == "all" or succeeded_codes:
+        record_account_ledger(ledger_path, "instagram", username, succeeded_codes, succeeded_ts)
+        sync_smart_ledger_copy(ledger_path, out_root, "instagram", username, manifest_path)
 
     if args.save_captions:
         md_path, cap_total, cap_nonempty = export_captions_markdown(
-            manifest_path, out_root, args.split_folders
+            manifest_path, out_root, args.split_folders, lang=args.lang
         )
         print(
             msg["captions_saved"].format(

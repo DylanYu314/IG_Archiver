@@ -47,8 +47,19 @@
   function sanitizeSeg(raw, fallback = 'archive', maxLen = 72) {
     const exp = getExporters();
     if (exp) return exp.sanitizeSegment(raw, fallback, maxLen);
-    const s = String(raw || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim().slice(0, maxLen);
-    return s && s !== '.' && s !== '..' ? s : fallback;
+    let s = String(raw || '')
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '')
+      .replace(/[<>:"/\\|?*\x00-\x1f\x7f~]/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^\.+|\.+$/g, '')
+      .slice(0, maxLen)
+      .trim()
+      .replace(/^\.+|\.+$/g, '')
+      .trim();
+    if (!s || s === '.' || s === '..') return fallback;
+    if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i.test(s)) s = `_${s}`;
+    return s;
   }
 
   function formatStamp(ts) {
@@ -208,7 +219,7 @@
    * Pure planner: computes exact download tasks, relative file paths, skips,
    * and companion-only items (yt-dlp / ffmpeg).
    */
-  function planDownloadTasks(manifest, opts = {}, downloadedIds = new Set(), onlyCodes = null) {
+  function planDownloadTasks(manifest, opts = {}, downloadedIds = new Set(), onlyCodes = null, deferLedgerToDiskCheck = false) {
     const store = getStore();
     const platform = store ? store.normalizePlatform(manifest?.platform) : String(manifest?.platform || 'instagram');
     const platFolder = PLATFORM_FOLDERS[platform] || 'IG';
@@ -229,7 +240,8 @@
       if (onlySet && !onlySet.has(postId)) continue;
       if (platform === 'pixiv' && post.is_masked) continue;
 
-      if (!force && downloadedIds instanceof Set && downloadedIds.has(postId)) {
+      const isLedgerPost = !force && downloadedIds instanceof Set && downloadedIds.has(postId);
+      if (isLedgerPost && !deferLedgerToDiskCheck) {
         skipped += 1;
         continue;
       }
@@ -252,6 +264,10 @@
 
         if (platform === 'x' && (mkind === 'livestream' || (m.url && /\.m3u8(\?|$)/i.test(m.url)))) {
           companionOnly.push({ postId, reason: 'ytdlp_x_live' });
+          continue;
+        }
+        if (platform === 'x' && mtype === 'video' && m.missing_url) {
+          companionOnly.push({ postId, reason: 'ytdlp_x_video' });
           continue;
         }
         if (platform === 'pinterest' && m.url && /\.m3u8(\?|$)/i.test(m.url)) {
@@ -363,6 +379,7 @@
           pk: post.pk ? String(post.pk).split('_')[0] : '',
           slideIndex: i,
           isCarousel: multi,
+          ledgerSkip: isLedgerPost,
           needsIgResolve: isIgMissingVideo,
           compatJpg: isCompatJpg,
           isPixivUgoira,
@@ -607,24 +624,23 @@
     const platform = store ? store.normalizePlatform(manifest?.platform) : String(manifest?.platform || 'instagram');
     const username = String(manifest?.username || `${platform}_user`);
 
-    // In folder mode we rely on TRUE disk-truth dedup inside the chosen folder;
-    // in ZIP mode we use the Extension IndexedDB ledger (unless --force).
+    // In ZIP mode (or when use_ledger is enabled in folder mode), check Extension IndexedDB ledger.
     let ledgerIds = new Set();
-    if (saveMode === 'zip' && store && !opts.force) {
+    if ((saveMode === 'zip' || opts.use_ledger) && store && !opts.force) {
       try {
         const rec = await store.getDownloadedIds(platform, username);
         ledgerIds = new Set(rec.ids);
       } catch (_) {}
     }
 
-    const plan = planDownloadTasks(manifest, opts, ledgerIds, hooks.onlyCodes || null);
+    const plan = planDownloadTasks(manifest, opts, ledgerIds, hooks.onlyCodes || null, saveMode === 'folder');
     onLog(
       saveMode === 'folder'
         ? `[Extension · Folder Mode] Writing directly to ${dirHandle.name || 'Selected Folder'}/${plan.rootPrefix}/ (0 Save As popups)`
         : `[Extension · Single ZIP Mode] Packing into ONE archive: ${plan.platform}_${plan.username}_archive.zip (1 download only)`
     );
     onLog(
-      `[Extension] Planned media: ${plan.mediaTasks.length} | Skipped: ${plan.skipped}${
+      `[Extension] Planned media: ${plan.mediaTasks.length} | Skipped${plan.skipped > 0 && ledgerIds.size > 0 ? ' (ledger)' : ''}: ${plan.skipped}${
         plan.companionOnly.length > 0 ? ` | Desktop-companion items: ${plan.companionOnly.length}` : ''
       }`
     );
@@ -773,6 +789,14 @@
             onProgress({ downloaded, skipped, failed, total: plan.mediaTasks.length });
             continue;
           }
+        }
+
+        // If absent from disk but recorded in Archive Ledger, skip network download without linking missing file
+        if (task.ledgerSkip) {
+          skipped += 1;
+          onLog(`[SKIP ledger] ${task.relPath}`);
+          onProgress({ downloaded, skipped, failed, total: plan.mediaTasks.length });
+          continue;
         }
 
         // Enforce optional IG reel_batch limit on unarchived video resolution
@@ -931,10 +955,18 @@
 
     await Promise.all(Array.from({ length: Math.min(workers, Math.max(1, plan.mediaTasks.length)) }, workerLoop));
 
-    // Persist successfully archived post IDs
+    // Persist successfully archived post IDs (and timestamps for IG)
     const cleanSucceeded = Array.from(succeededPostIds).filter((id) => !failedPostIds.has(id));
     if (store && cleanSucceeded.length > 0) {
-      await store.addDownloadedIds(platform, username, cleanSucceeded).catch(() => {});
+      const okSet = new Set(cleanSucceeded);
+      const cleanTs = [];
+      for (const p of manifest?.posts || []) {
+        const pid = String(p?.id || p?.shortcode || '').trim();
+        if (pid && okSet.has(pid) && typeof p?.taken_at === 'number' && p.taken_at > 0) {
+          cleanTs.push(Math.floor(p.taken_at));
+        }
+      }
+      await store.addDownloadedIds(platform, username, cleanSucceeded, cleanTs).catch(() => {});
     }
 
     // Export offline Markdown / HTML / JSON documents (only linking actually present/written files!)
@@ -1006,6 +1038,28 @@
         } catch (err) {
           onLog(`[DOC WARN] Could not save ${doc.relPath}: ${err?.message || err}`);
         }
+      }
+
+      // Auto-export portable smart-named archive ledger JSON alongside downloads
+      if (!stopped && store && typeof store.exportLedgerBundle === 'function') {
+        try {
+          const acctBundle = await store.exportLedgerBundle(platform, username);
+          if (acctBundle && acctBundle.accounts && Object.keys(acctBundle.accounts).length > 0) {
+            const smartName =
+              typeof exporters.buildSmartLedgerFilename === 'function'
+                ? exporters.buildSmartLedgerFilename(platform, manifest)
+                : `${platform}_${plan.username}_ledger.json`;
+            const ledgerStr = JSON.stringify(acctBundle, null, 2);
+            const fullPath = `${plan.rootPrefix}/${smartName}`;
+            if (saveMode === 'folder') {
+              const enc = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(ledgerStr) : ledgerStr;
+              await writeBytesToDir(dirHandle, fullPath, enc);
+            } else if (zipBuilder) {
+              zipBuilder.addFile(fullPath, ledgerStr);
+            }
+            onLog(`[LEDGER] Auto-saved ${smartName}`);
+          }
+        } catch (_) {}
       }
     }
 

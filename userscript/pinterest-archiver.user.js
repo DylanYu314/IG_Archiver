@@ -193,7 +193,7 @@
 
       async postManifest(payload, hubApiUrl, fallbackFetch) {
         if (isExtRuntime) {
-          const res = await sendBridgeRpc('hub:post-manifest', { payload }, 5000);
+          const res = await sendBridgeRpc('hub:post-manifest', { payload }, 12000);
           return res || { ok: false, status: 0, text: '' };
         }
         if (typeof GM_xmlhttpRequest === 'function') {
@@ -246,6 +246,20 @@
         if (typeof window !== 'undefined' && typeof window.open === 'function') {
           window.open(hubUrl, windowName || 'media_archiver_hub');
         }
+      },
+
+      formatSendError(resp, lang, hubOfflineMsg) {
+        if (!isExtRuntime) return hubOfflineMsg;
+        const isZh = String(lang || '').toLowerCase().startsWith('zh');
+        const rawErr = String((resp && resp.error) || '').trim();
+        if (/invalidated/i.test(rawErr)) {
+          return isZh
+            ? '扩展刚刷新或更新，请按 F5 刷新当前网页后再点发送（无需 start.bat；可先点下方导出 JSON）'
+            : 'Extension was reloaded — press F5 to refresh this page and retry (or Export JSON below)';
+        }
+        return isZh
+          ? `扩展发送失败（${rawErr || (resp && resp.timeout ? '连接超时' : '通信中断')}），请按 F5 刷新页面重试`
+          : `Extension send failed (${rawErr || (resp && resp.timeout ? 'timeout' : 'bridge error')}) — press F5 and retry`;
       },
     };
   })();
@@ -2832,17 +2846,17 @@
           return;
         }
       } catch (_) {}
-      setStatus(t.hubOffline, 'error', mode);
+      setStatus(mmhTransport.formatSendError(null, t === I18N.zh ? 'zh' : 'en', t.hubOffline), 'error', mode);
       updateUI();
     };
-    const onError = () => {
-      setStatus(t.hubOffline, 'error', mode);
+    const onError = (r) => {
+      setStatus(mmhTransport.formatSendError(r, t === I18N.zh ? 'zh' : 'en', t.hubOffline), 'error', mode);
       updateUI();
     };
 
     mmhTransport.postManifest(payload, HUB_API_URL, origFetch).then((r) => {
       if (r && r.ok) onSuccess(r.text);
-      else onError();
+      else onError(r);
     });
   }
 

@@ -33,6 +33,23 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
+try:
+    from archive_helpers import (
+        apply_post_mtime,
+        load_account_ledger,
+        record_account_ledger,
+        resolve_ledger_file,
+        sync_smart_ledger_copy,
+    )
+except ImportError:
+    from downloader.archive_helpers import (
+        apply_post_mtime,
+        load_account_ledger,
+        record_account_ledger,
+        resolve_ledger_file,
+        sync_smart_ledger_copy,
+    )
+
 BASE_DIR = Path(__file__).resolve().parent
 IMAGE_EXTS = (".jpg", ".jpeg", ".webp", ".png", ".gif")
 VIDEO_EXTS = (".mp4", ".mov", ".webm", ".mkv")
@@ -478,6 +495,7 @@ def build_plan(
                     "code": pid,
                     "media_index": idx - 1,
                     "force": force,
+                    "taken_at": post.get("taken_at"),
                 }
             )
 
@@ -488,6 +506,7 @@ def build_plan(
                     "code": pid,
                     "url": ytdlp_target_url,
                     "out_dir": media_dir,
+                    "taken_at": post.get("taken_at"),
                 }
             )
 
@@ -506,6 +525,7 @@ def download_one_media(task: dict, max_retries: int = 3):
     if not force:
         existing = find_existing_media(out_dir, base_name, mtype)
         if existing is not None:
+            apply_post_mtime(existing, task.get("taken_at"))
             return "skip", existing, None, code, task["media_index"]
 
     req = urllib.request.Request(url, headers=HEADERS)
@@ -525,6 +545,7 @@ def download_one_media(task: dict, max_retries: int = 3):
                             break
                         f.write(chunk)
             os.replace(tmp, dest)
+            apply_post_mtime(dest, task.get("taken_at"))
             return "ok", dest, None, code, task["media_index"]
         except urllib.error.HTTPError as e:
             last_err = f"HTTP {e.code}"
@@ -560,7 +581,9 @@ def run_ytdlp_fallback(ytdlp_items: list[dict], args, msg):
     pending = []
     skipped = 0
     for it in ytdlp_items:
-        if not args.force and find_existing_ytdlp_video(it["out_dir"], it["code"]) is not None:
+        existing_yt = None if args.force else find_existing_ytdlp_video(it["out_dir"], it["code"])
+        if existing_yt is not None:
+            apply_post_mtime(existing_yt, it.get("taken_at"))
             skipped += 1
         else:
             pending.append(it)
@@ -624,6 +647,8 @@ def run_ytdlp_fallback(ytdlp_items: list[dict], args, msg):
             after = {p.name for p in out_dir.iterdir() if p.is_file()}
             new_files = sorted(after - before)
             if new_files:
+                for fn in new_files:
+                    apply_post_mtime(out_dir / fn, it.get("taken_at"))
                 print(msg["ytdlp_ok"].format(code=code, files=", ".join(new_files)), flush=True)
     return ok, skipped, err, failed_codes, sorted(tags)
 
@@ -1014,20 +1039,20 @@ def export_article_bundle(
         for blk in blocks:
             btype = str(blk.get("type") or "paragraph")
             btxt = str(blk.get("text") or "")
-            if in_list and btype != "list_item":
+            if in_list and btype not in ("list_item", "unordered-list-item", "ordered-list-item"):
                 html_parts.append("</ul>")
                 md_lines.append("")
                 in_list = False
 
-            if btype == "media" and isinstance(blk.get("media_index"), int):
+            if btype in ("media", "image") and isinstance(blk.get("media_index"), int):
                 append_media_block(blk["media_index"])
-            elif btype == "heading":
+            elif btype in ("heading", "heading1", "heading2", "heading3", "header-one", "header-two", "header-three"):
                 lvl = blk.get("level")
-                lvl_int = lvl if isinstance(lvl, int) and 1 <= lvl <= 4 else 2
+                lvl_int = lvl if isinstance(lvl, int) and 1 <= lvl <= 4 else (1 if btype in ("heading1", "header-one") else (3 if btype in ("heading3", "header-three") else 2))
                 md_lines.extend([f"{'#' * lvl_int} {btxt}", ""])
                 htag = f"h{min(3, max(2, lvl_int))}"
                 html_parts.append(f"<{htag}>{html.escape(btxt)}</{htag}>")
-            elif btype == "quote":
+            elif btype in ("quote", "blockquote"):
                 for ln in btxt.splitlines():
                     md_lines.append(f"> {ln}" if ln.strip() else ">")
                 md_lines.append("")
@@ -1035,7 +1060,7 @@ def export_article_bundle(
             elif btype == "code":
                 md_lines.extend(["```", btxt, "```", ""])
                 html_parts.append(f"<pre><code>{html.escape(btxt)}</code></pre>")
-            elif btype == "list_item":
+            elif btype in ("list_item", "unordered-list-item", "ordered-list-item"):
                 if not in_list:
                     html_parts.append("<ul>")
                     in_list = True
@@ -1170,6 +1195,7 @@ def export_timeline_bundle(
 
     html_cards: list[str] = []
     months_count: dict[str, int] = {}
+    authors_count: dict[str, int] = {}
 
     for post_idx, post in enumerate(posts):
         pid = get_post_id(post)
@@ -1178,6 +1204,7 @@ def export_timeline_bundle(
         short_date = format_short_date(post.get("taken_at"))
         ym = short_date[:7] if re.match(r"^\d{4}-\d{2}", short_date) else "unknown"
         months_count[ym] = months_count.get(ym, 0) + 1
+        authors_count[author] = authors_count.get(author, 0) + 1
         orig_url = get_post_url(post, username)
         text = get_post_text(post)
         col_name = str(post.get("collection_name") or post.get("folder_name") or "")
@@ -1348,9 +1375,11 @@ def export_timeline_bundle(
             ).lower()
             grid_snip = str(post.get("title") or text or f"@{author}")[:80] if all_media_ordered else f"@{author}"
 
+            post_ts_val = int(post.get("taken_at") or 0) if isinstance(post.get("taken_at"), (int, float)) else 0
             card_html = (
                 f"<section class='post-card' data-idx='{post_idx}' data-cat='{cat_key}' "
                 f"data-quote='{'1' if is_quote else '0'}' data-media='{has_any_media}' "
+                f"data-ts='{post_ts_val}' data-author='{html.escape(author.lower())}' "
                 f"data-month='{html.escape(ym)}' data-search='{html.escape(search_blob)}'>"
                 f"<div class='grid-thumb-box'>{thumb_html}<div class='grid-badges'>{''.join(grid_badges)}</div></div>"
                 f"<div class='grid-meta'>{(f'<div class=\"grid-meta-snippet\">{html.escape(grid_snip)}</div>' if all_media_ordered else '')}"
@@ -1369,6 +1398,9 @@ def export_timeline_bundle(
         month_opts = ["<option value='all'>All Dates / 全部日期</option>"]
         for ym_key in sorted(months_count.keys(), reverse=True):
             month_opts.append(f"<option value='{html.escape(ym_key)}'>{html.escape(ym_key)} ({months_count[ym_key]})</option>")
+        author_opts = [f"<option value='all'>All Authors ({len(authors_count)}) / 全部作者</option>"]
+        for a_name in sorted(authors_count.keys(), key=str.lower):
+            author_opts.append(f"<option value='{html.escape(a_name.lower())}'>@{html.escape(a_name)} ({authors_count[a_name]})</option>")
 
         viewer_js = """
 <script>
@@ -1376,6 +1408,8 @@ const wrap = document.getElementById('postsWrap');
 const cards = Array.from(document.querySelectorAll('.post-card'));
 const qInput = document.getElementById('q');
 const monthSel = document.getElementById('monthSel');
+const authorSel = document.getElementById('authorFlt');
+const sortSel = document.getElementById('sortSel');
 const countSpan = document.getElementById('visCount');
 const lb = document.getElementById('lightbox');
 const lbTitle = document.getElementById('lbTitle');
@@ -1387,17 +1421,35 @@ let activeLbPos = -1;
 function applyFilters() {
   const q = qInput.value.trim().toLowerCase();
   const m = monthSel.value;
+  const auth = authorSel ? authorSel.value : 'all';
+  const sortMode = sortSel ? sortSel.value : 'new';
+
+  const ordered = cards.slice().sort((a, b) => {
+    const ta = Number(a.dataset.ts || 0);
+    const tb = Number(b.dataset.ts || 0);
+    if (sortMode === 'old') return ta - tb || Number(b.dataset.idx) - Number(a.dataset.idx);
+    if (sortMode === 'author') {
+      const cmp = String(a.dataset.author || '').localeCompare(String(b.dataset.author || ''));
+      return cmp !== 0 ? cmp : (tb - ta || Number(a.dataset.idx) - Number(b.dataset.idx));
+    }
+    return tb - ta || Number(a.dataset.idx) - Number(b.dataset.idx);
+  });
+
+  const frag = document.createDocumentFragment();
   visibleCards = [];
-  for (const c of cards) {
+  for (const c of ordered) {
     let ok = true;
     if (activeCat === 'quote') ok = c.dataset.quote === '1';
     else if (activeCat === 'media') ok = c.dataset.media === '1' && c.dataset.cat !== 'repost';
     else if (activeCat !== 'all') ok = c.dataset.cat === activeCat;
+    if (ok && auth !== 'all' && c.dataset.author !== auth) ok = false;
     if (ok && m !== 'all' && c.dataset.month !== m) ok = false;
     if (ok && q && !(c.dataset.search || '').includes(q)) ok = false;
     c.style.display = ok ? '' : 'none';
     if (ok) visibleCards.push(c);
+    frag.appendChild(c);
   }
+  wrap.appendChild(frag);
   countSpan.textContent = visibleCards.length + ' / ' + cards.length;
 }
 
@@ -1420,6 +1472,8 @@ document.querySelectorAll('[data-filter]').forEach((btn) => {
 
 qInput.addEventListener('input', applyFilters);
 monthSel.addEventListener('change', applyFilters);
+if (authorSel) authorSel.addEventListener('change', applyFilters);
+if (sortSel) sortSel.addEventListener('change', applyFilters);
 
 function openLightboxAt(pos) {
   if (pos < 0 || pos >= visibleCards.length) return;
@@ -1473,6 +1527,12 @@ applyFilters();
             "<button class='tb-btn' data-filter='quote' type='button'>Quotes</button>"
             "<button class='tb-btn' data-filter='media' type='button'>Own Media</button>"
             "<button class='tb-btn' data-filter='article' type='button'>Articles</button>"
+            "<select id='sortSel' class='tb-select'>"
+            "<option value='new'>Newest First / 最新发布</option>"
+            "<option value='old'>Oldest First / 最早发布</option>"
+            "<option value='author'>By Author / 按作者排序</option>"
+            "</select>"
+            f"<select id='authorFlt' class='tb-select'>{''.join(author_opts)}</select>"
             f"<select id='monthSel' class='tb-select'>{''.join(month_opts)}</select>"
             "<input id='q' class='search-bar' type='search' placeholder='Search text, author, date...' />"
             "</div>"
@@ -1531,6 +1591,8 @@ def main():
     parser.add_argument("--only-codes", default="", help=msg["arg_only_codes"])
     parser.add_argument("--cookies-from-browser", help=msg["arg_cookies"])
     parser.add_argument("--out-dir", default="", help=msg["arg_out_dir"])
+    parser.add_argument("--use-ledger", action="store_true", help="Skip IDs already in archive ledger JSON")
+    parser.add_argument("--ledger-file", default="", help="Optional custom archive ledger JSON file")
     parser.add_argument("--lang", choices=["zh", "en"], default=lang, help=msg["arg_lang"])
     args = parser.parse_args()
     msg = I18N[args.lang]
@@ -1572,6 +1634,27 @@ def main():
         flush=True,
     )
 
+    ledger_path = resolve_ledger_file(args.ledger_file, BASE_DIR, out_root, "x", username)
+    ledger_ids, _ = load_account_ledger(ledger_path) if (args.use_ledger and not args.force) else (set(), set())
+    ledger_d_skip = 0
+    ledger_y_skip = 0
+    if args.use_ledger and not args.force and ledger_ids:
+        kept_d = []
+        for t in direct_tasks:
+            if t["code"] in ledger_ids and find_existing_media(t["out_dir"], t["base_name"], t["mtype"]) is None:
+                ledger_d_skip += 1
+            else:
+                kept_d.append(t)
+        direct_tasks = kept_d
+
+        kept_y = []
+        for it in ytdlp_items:
+            if it["code"] in ledger_ids and find_existing_ytdlp_video(it["out_dir"], it["code"]) is None:
+                ledger_y_skip += 1
+            else:
+                kept_y.append(it)
+        ytdlp_items = kept_y
+
     if args.dry_run:
         d_exist = (
             0
@@ -1583,6 +1666,7 @@ def main():
             )
         )
         d_pend = len(direct_tasks) - d_exist
+        d_exist += ledger_d_skip
         y_exist = (
             0
             if args.force
@@ -1593,6 +1677,7 @@ def main():
             )
         )
         y_pend = len(ytdlp_items) - y_exist
+        y_exist += ledger_y_skip
         print(
             msg["dry_run_summary"].format(dp=d_pend, de=d_exist, yp=y_pend, ys=y_exist),
             flush=True,
@@ -1604,7 +1689,7 @@ def main():
                 "skipped": d_exist + y_exist,
                 "failed": 0,
                 "pending": d_pend + y_pend,
-                "total": len(direct_tasks) + len(ytdlp_items),
+                "total": len(direct_tasks) + len(ytdlp_items) + ledger_d_skip + ledger_y_skip,
                 "failed_codes": [],
                 "error_tags": [],
             }
@@ -1625,10 +1710,12 @@ def main():
         existing_by_code.setdefault(m_id.group(1), set()).add(rel_dir)
 
     d_ok = d_skip = d_err = 0
+    d_skip += ledger_d_skip
     failed_items: list[str] = []
     failed_codes: list[str] = []
     error_tags: set[str] = set()
     cross_folder_notes: list[str] = []
+    succeeded_codes: set[str] = set()
 
     if direct_tasks:
         print(msg["cdn_start"].format(w=args.workers), flush=True)
@@ -1638,6 +1725,7 @@ def main():
                 status, res_obj, err_msg, code, _ = fut.result()
                 if status == "ok":
                     d_ok += 1
+                    succeeded_codes.add(code)
                     print(msg["cdn_ok"].format(name=res_obj.name), flush=True)
                     cur_rel_dir = res_obj.parent.relative_to(out_root).as_posix()
                     other_dirs = sorted(d for d in existing_by_code.get(code, set()) if d != cur_rel_dir)
@@ -1646,6 +1734,7 @@ def main():
                         cross_folder_notes.append(f"{rel_file}  <--  {', '.join(other_dirs)}")
                 elif status == "skip":
                     d_skip += 1
+                    succeeded_codes.add(code)
                 else:
                     d_err += 1
                     em = (err_msg or "").lower()
@@ -1662,12 +1751,22 @@ def main():
                     print(msg["cdn_err"].format(name=res_obj, msg=err_msg), flush=True)
 
     y_ok = y_skip = y_err = 0
+    y_skip += ledger_y_skip
     if ytdlp_items:
-        y_ok, y_skip, y_err, y_fail_codes, y_tags = run_ytdlp_fallback(ytdlp_items, args, msg)
+        y_ok, y_skip_sub, y_err, y_fail_codes, y_tags = run_ytdlp_fallback(ytdlp_items, args, msg)
+        y_skip += y_skip_sub
+        y_fail_set = set(y_fail_codes)
+        for it in ytdlp_items:
+            if it["code"] not in y_fail_set:
+                succeeded_codes.add(it["code"])
         for c in y_fail_codes:
             if c not in failed_codes:
                 failed_codes.append(c)
         error_tags.update(y_tags)
+
+    if succeeded_codes:
+        record_account_ledger(ledger_path, "x", username, succeeded_codes)
+        sync_smart_ledger_copy(ledger_path, out_root, "x", username, manifest_path)
 
     # Rich text archiving (Articles + Timeline)
     article_dirs: dict[str, Path] = {}

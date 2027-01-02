@@ -1113,6 +1113,25 @@ assert.ok(artMd.includes('## Section One') && artMd.includes('![Cover](./assets/
 const artTlHtml = artDir.readUtf8('X/art_author/timeline.html') || '';
 assert.ok(artTlHtml.includes('Open Offline Article Reader') && artTlHtml.includes('index.html'), 'timeline.html must link to offline article reader');
 
+// Regression: Re-running with use_ledger=true (and even without prevIndex.entries[].files) must STILL link all on-disk Article assets!
+await store.addDownloadedIds('x', 'art_author', ['2137091061499699310']);
+const artUserDir = await (await artDir.getDirectoryHandle('X')).getDirectoryHandle('art_author');
+const artIdxFh = await artUserDir.getFileHandle('.mmh_archive_index.json', {{ create: true }});
+const artIdxWr = await artIdxFh.createWritable();
+await artIdxWr.write(JSON.stringify({{ schema_version: 1, platform: 'x', username: 'art_author', posts: artManifest.posts }}));
+await artIdxWr.close();
+await downloader.runDownloadJob(
+  artManifest,
+  {{ export_mode: 'html', split_folders: true, use_ledger: true }},
+  {{ dirHandle: artDir, fetchFn: async () => {{ throw new Error('Should not re-fetch disk-present article media'); }}, store, exporters, zipMod }}
+);
+const artHtmlLedger = artDir.readUtf8(`${{artSub}}/index.html`) || '';
+const artMdLedger = artDir.readUtf8(`${{artSub}}/article.md`) || '';
+assert.ok(artHtmlLedger.includes('./assets/00_cover_2137091061499699310.jpg'), 'Ledger rerun must keep cover image in index.html');
+assert.ok(artHtmlLedger.includes('./assets/02_asset_2137091061499699310.jpg'), 'Ledger rerun must keep inline image in index.html');
+assert.ok(artHtmlLedger.includes('<video class="natural" src="./assets/03_asset_2137091061499699310.mp4"'), 'Ledger rerun must keep inline video in index.html');
+assert.ok(artMdLedger.includes('./assets/02_asset_2137091061499699310.jpg') && artMdLedger.includes('./assets/03_asset_2137091061499699310.mp4'), 'Ledger rerun must keep inline media in article.md');
+
 const igB1 = {{ schema_version: 2, platform: 'instagram', username: 'ig_merge', posts: [{{ shortcode: 'IG_B1', taken_at: 1700000100, caption: 'IG_CAP_ONE', media: [{{ type: 'image', url: 'https://cdn.example/ig1.jpg' }}] }}] }};
 const igB2 = {{ schema_version: 2, platform: 'instagram', username: 'ig_merge', posts: [{{ shortcode: 'IG_B2', taken_at: 1700000200, caption: 'IG_CAP_TWO', media: [{{ type: 'image', url: 'https://cdn.example/ig2.jpg' }}] }}] }};
 await downloader.runDownloadJob(igB1, {{ save_captions: true }}, {{ dirHandle: batchDir, fetchFn: batchFetch.fn, store, exporters, zipMod }});
@@ -1126,6 +1145,12 @@ await downloader.runDownloadJob(pinB1, {{ save_metadata: true, split_folders: tr
 await downloader.runDownloadJob(pinB2, {{ save_metadata: true, split_folders: true }}, {{ dirHandle: batchDir, fetchFn: batchFetch.fn, store, exporters, zipMod }});
 const mergedPinMd = batchDir.readUtf8('Pinterest/pin_merge/pins.md') || '';
 assert.ok(mergedPinMd.includes('PIN_ONE') && mergedPinMd.includes('PIN_TWO'), 'Pinterest pins.md must merge Batch 1 + Batch 2');
+
+// Chromium File System Access API forbids '~', zero-width chars, trailing dots, & Windows reserved names in getDirectoryHandle
+assert.equal(exporters.sanitizeSegment('Sunny Side Live ~A Day Station-side~', 'unsorted', 56), 'Sunny Side Live _A Day Station-side_');
+assert.equal(exporters.sanitizeSegment('CON', 'unsorted', 56), '_CON');
+assert.equal(exporters.sanitizeSegment('abc\u200Bdef.', 'unsorted', 56), 'abcdef');
+assert.equal(exporters.sanitizeSegment('12345.678', 'unsorted', 6), '12345');
 
 const pixB1 = {{ schema_version: 3, platform: 'pixiv', username: 'pix_merge', posts: [
   {{ id: '7001', shortcode: '7001', title: 'PIX_WORK_ONE', work_kind: 'illust', category: 'illust', taken_at: 1700000100, tags: ['sky'], media: [{{ type: 'image', url: 'https://i.pximg.net/p1.jpg' }}] }},
@@ -1504,6 +1529,11 @@ class TestM4SidecarAndDesktopConfig(unittest.TestCase):
                 r'<input[^>]*id="optSplit"[^>]*checked',
                 f"Expected #optSplit checked by default in {picker_path}",
             )
+            self.assertRegex(
+                html,
+                r'<input[^>]*id="optSaveCaptions"[^>]*checked',
+                f"Expected #optSaveCaptions checked by default in {picker_path}",
+            )
 
         node_bin = shutil.which("node")
         if not node_bin:
@@ -1649,6 +1679,529 @@ vm.runInContext(fs.readFileSync({json.dumps(str(REPO_ROOT / "src" / "extension" 
         r = subprocess.run([node_bin, "-e", js], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 0, f"stderr:\n{r.stderr}\nstdout:\n{r.stdout}")
         self.assertIn("EXT_NESTED_OK", r.stdout)
+
+    def test_scheme1_mtime_sync_across_downloaders(self):
+        """Verify Python downloaders sync file mtime to post taken_at on download & skip."""
+        from archive_helpers import apply_post_mtime
+        import x_download
+        import pixiv_download
+        import pinterest_download
+
+        target_ts = 1710000000.0  # 2024-03-09 16:00:00 UTC
+
+        class _FakeResp:
+            def __init__(self, body: bytes, ctype: str = "image/jpeg"):
+                self._buf = body
+                self._pos = 0
+                self.headers = {"Content-Type": ctype}
+
+            def read(self, n: int = -1):
+                if n is None or n < 0:
+                    chunk = self._buf[self._pos :]
+                    self._pos = len(self._buf)
+                    return chunk
+                chunk = self._buf[self._pos : self._pos + n]
+                self._pos += len(chunk)
+                return chunk
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+
+            # Helper edge-case guard checks
+            apply_post_mtime(None, target_ts)
+            apply_post_mtime(root / "missing.jpg", target_ts)
+            sample = root / "guard.jpg"
+            sample.write_bytes(b"123")
+            before_m = sample.stat().st_mtime
+            apply_post_mtime(sample, True)
+            apply_post_mtime(sample, 0)
+            self.assertEqual(sample.stat().st_mtime, before_m)
+
+            # X download + skip mtime repair
+            x_dir = root / "x"
+            x_task = {
+                "url": "https://pbs.twimg.com/media/abc.jpg",
+                "out_dir": x_dir,
+                "base_name": "@alice_2024-03-09_16-00-00_UTC_111",
+                "mtype": "image",
+                "code": "111",
+                "media_index": 0,
+                "force": False,
+                "taken_at": target_ts,
+            }
+            orig_x_open = x_download.urllib.request.urlopen
+            x_download.urllib.request.urlopen = lambda *a, **kw: _FakeResp(b"IMG_X")
+            try:
+                st, x_dest, *_ = x_download.download_one_media(x_task)
+            finally:
+                x_download.urllib.request.urlopen = orig_x_open
+            self.assertEqual(st, "ok")
+            self.assertAlmostEqual(x_dest.stat().st_mtime, target_ts, delta=2.0)
+
+            os.utime(x_dest, (1700000000.0, 1700000000.0))
+            st2, x_skip, *_ = x_download.download_one_media(x_task)
+            self.assertEqual(st2, "skip")
+            self.assertAlmostEqual(x_skip.stat().st_mtime, target_ts, delta=2.0)
+
+            # Pixiv image download + skip mtime repair
+            pix_dir = root / "pixiv"
+            pix_task = {
+                "code": "222",
+                "url": "https://i.pximg.net/img-original/img/222_p0.png",
+                "dest_dir": pix_dir,
+                "stem": "99_Artist_2024-03-09_222",
+                "alt_stems": [],
+                "taken_at": target_ts,
+            }
+            orig_pix_dl = pixiv_download.download_binary
+            def _fake_pix_dl(url, dest):
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(b"PNG_PIX")
+                return True, "", None
+            pixiv_download.download_binary = _fake_pix_dl
+            try:
+                res_pix = pixiv_download.download_image_task(pix_task, force=False)
+            finally:
+                pixiv_download.download_binary = orig_pix_dl
+            self.assertEqual(res_pix["status"], "ok")
+            pix_dest = pix_dir / res_pix["name"]
+            self.assertAlmostEqual(pix_dest.stat().st_mtime, target_ts, delta=2.0)
+            os.utime(pix_dest, (1700000000.0, 1700000000.0))
+            res_pix_skip = pixiv_download.download_image_task(pix_task, force=False)
+            self.assertEqual(res_pix_skip["status"], "skip")
+            self.assertAlmostEqual(pix_dest.stat().st_mtime, target_ts, delta=2.0)
+
+            # Pinterest direct download + skip mtime repair
+            pin_dir = root / "pin"
+            pin_task = {
+                "code": "333",
+                "urls": ["https://i.pinimg.com/originals/33/3.jpg"],
+                "type": "image",
+                "dest_dir": pin_dir,
+                "stem": "2024-03-09_333",
+                "ext": ".jpg",
+                "taken_at": target_ts,
+            }
+            orig_pin_open = pinterest_download.urllib.request.urlopen
+            pinterest_download.urllib.request.urlopen = lambda *a, **kw: _FakeResp(b"JPG_PIN")
+            try:
+                res_pin = pinterest_download.download_direct_task(pin_task, force=False)
+            finally:
+                pinterest_download.urllib.request.urlopen = orig_pin_open
+            self.assertEqual(res_pin["status"], "ok")
+            pin_dest = pin_dir / res_pin["name"]
+            self.assertAlmostEqual(pin_dest.stat().st_mtime, target_ts, delta=2.0)
+            os.utime(pin_dest, (1700000000.0, 1700000000.0))
+            res_pin_skip = pinterest_download.download_direct_task(pin_task, force=False)
+            self.assertEqual(res_pin_skip["status"], "skip")
+            self.assertAlmostEqual(pin_dest.stat().st_mtime, target_ts, delta=2.0)
+
+    def test_scheme3_offline_html_sort_and_author_filters_python_and_extension(self):
+        """Verify timeline.html & gallery.html support time+author sorting across Python and Extension."""
+        import ig_download
+        import pinterest_download
+        import x_download
+        import pixiv_download
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("Node.js runtime required")
+
+        def _assert_html_js_valid(html_text: str, label: str):
+            m = re.search(r"<script>([\s\S]*)</script>", html_text)
+            self.assertIsNotNone(m, f"Missing <script> in {label}")
+            with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+                tf.write(m.group(1))
+                tf_path = tf.name
+            try:
+                chk = subprocess.run([node_bin, "--check", tf_path], capture_output=True, text=True, encoding="utf-8")
+                self.assertEqual(chk.returncode, 0, f"{label} JS syntax error:\n{chk.stderr}")
+            finally:
+                Path(tf_path).unlink(missing_ok=True)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+
+            # 1. Python IG captions.md + gallery.html
+            ig_dir = root / "ig"
+            (ig_dir / "saved" / "Art").mkdir(parents=True)
+            (ig_dir / "saved" / "Art" / "@alice_2024-03-09_16-00-00_UTC_IG1.jpg").write_bytes(b"1")
+            ig_manifest = root / "ig.json"
+            ig_manifest.write_text(json.dumps({
+                "platform": "instagram",
+                "username": "saved_user",
+                "posts": [{
+                    "shortcode": "IG1",
+                    "taken_at": 1710000000,
+                    "owner_username": "alice",
+                    "sources": ["saved"],
+                    "collection_name": "Art",
+                    "caption": "hello",
+                    "media": [{"type": "image", "url": "https://scontent/a.jpg", "selected": True}],
+                }],
+            }), encoding="utf-8")
+            ig_download.export_captions_markdown(ig_manifest, ig_dir, True, lang="zh")
+            ig_html = (ig_dir / "gallery.html").read_text(encoding="utf-8")
+            self.assertIn("id=\"sortSel\"", ig_html)
+            self.assertIn("id=\"authorSel\"", ig_html)
+            self.assertIn("@alice", ig_html)
+            _assert_html_js_valid(ig_html, "python-ig-gallery")
+
+            # 2. Python Pinterest pins.md + gallery.html
+            pin_dir = root / "pin"
+            (pin_dir / "BoardA").mkdir(parents=True)
+            img_p = pin_dir / "BoardA" / "2024-03-09_PIN1.jpg"
+            img_p.write_bytes(b"1")
+            pinterest_download.write_pins_markdown(pin_dir, "pin_u", [{
+                "id": "PIN1",
+                "board": "BoardA",
+                "file_stems": [(pin_dir / "BoardA", "2024-03-09_PIN1", "image")],
+                "post": {
+                    "id": "PIN1",
+                    "taken_at": 1710000000,
+                    "title": "Pin One",
+                    "original_author": "bob",
+                },
+            }], lang="en")
+            pin_html = (pin_dir / "gallery.html").read_text(encoding="utf-8")
+            self.assertIn("id=\"sortSel\"", pin_html)
+            self.assertIn("id=\"authorSel\"", pin_html)
+            self.assertIn("BoardA", pin_html)
+            _assert_html_js_valid(pin_html, "python-pin-gallery")
+
+            # 3. Python X timeline.html sort & author controls
+            x_dir = root / "x"
+            x_dir.mkdir(parents=True)
+            (x_dir / "@alice_2024-03-09_16-00-00_UTC_111.jpg").write_bytes(b"1")
+            x_posts = [{
+                "id": "111",
+                "shortcode": "111",
+                "taken_at": 1710000000,
+                "original_author": "alice",
+                "sources": ["post", "bookmark"],
+                "collection_name": "bookmarks",
+                "text": "hi",
+                "media": [{"type": "image", "url": "https://pbs.twimg.com/media/a.jpg", "selected": True}],
+            }]
+            x_download.export_timeline_bundle(
+                "bookmarks", x_posts, x_dir, split_folders=False, write_html=True, article_dirs={}
+            )
+            x_html = (x_dir / "timeline.html").read_text(encoding="utf-8")
+            self.assertIn("id='sortSel'", x_html)
+            self.assertIn("id='authorFlt'", x_html)
+            self.assertIn("data-ts='1710000000'", x_html)
+            _assert_html_js_valid(x_html, "python-x-timeline")
+
+            # 4. Python Pixiv gallery.html author sort + author filter
+            pix_dir = root / "pix"
+            pix_dir.mkdir(parents=True)
+            pix_img = pix_dir / "99_Aoi_2024-03-09_555.png"
+            pix_img.write_bytes(b"1")
+            pixiv_download.write_archive_meta_and_gallery(
+                pix_dir,
+                "bookmarks",
+                [{"post": {"id": "555", "title": "Art", "original_author": "Aoi", "author_id": "99", "taken_at": 1710000000, "category": "illust", "tags": ["scenery"]}, "type": "illust", "files": [pix_img]}],
+                lang="zh",
+            )
+            pix_html = (pix_dir / "gallery.html").read_text(encoding="utf-8")
+            self.assertIn("id=\"authorSel\"", pix_html)
+            self.assertIn("sAuthor", pix_html)
+            _assert_html_js_valid(pix_html, "python-pixiv-gallery")
+
+        # 5. Extension ext-exporters.js emits all 4 HTML readers with valid JS syntax
+        js = f"""
+const fs = require('fs');
+const vm = require('vm');
+const expSrc = fs.readFileSync({json.dumps(str(SRC_EXT_DIR / "ext-exporters.js"))}, 'utf8');
+const ctx = {{ globalThis: {{}}, URL, JSON, Set, Map, Array, Object, Math, Date, String, Number, encodeURIComponent, decodeURIComponent }};
+ctx.globalThis = ctx;
+vm.runInNewContext(expSrc, ctx);
+const E = ctx.MMHExtExporters;
+
+const igOut = E.buildExports('instagram', {{ username: 'u', posts: [{{ shortcode: 'IG1', taken_at: 1710000000, owner_username: 'alice', sources: ['saved'], media: [{{ type: 'image', selected: true }}] }}] }}, new Map([['IG1', [{{ relPath: 'saved/@alice_IG1.jpg', name: '@alice_IG1.jpg', mediaType: 'image' }}]]]), {{ save_captions: true, lang: 'zh' }});
+const pinOut = E.buildExports('pinterest', {{ username: 'u', posts: [{{ id: 'P1', taken_at: 1710000000, original_author: 'bob', board_path: ['B1'], media: [{{ type: 'image', selected: true }}] }}] }}, new Map([['P1', [{{ relPath: 'B1/P1.jpg', name: 'P1.jpg', mediaType: 'image' }}]]]), {{ save_metadata: true, lang: 'en' }});
+const xOut = E.buildExports('x', {{ username: 'bookmarks', posts: [{{ id: 'X1', taken_at: 1710000000, original_author: 'alice', text: 'hi', sources: ['bookmark'], media: [] }}] }}, new Map(), {{ export_mode: 'html' }});
+const pixOut = E.buildExports('pixiv', {{ username: 'bookmarks', posts: [{{ id: 'PX1', taken_at: 1710000000, original_author: 'Aoi', author_id: '99', category: 'illust', media: [] }}] }}, new Map([['PX1', [{{ relPath: 'PX1.png', name: 'PX1.png', mediaType: 'image' }}]]]), {{ save_metadata: true }});
+
+for (const [label, arr, fileName, needle] of [
+  ['ext-ig', igOut, 'gallery.html', 'id="authorSel"'],
+  ['ext-pin', pinOut, 'gallery.html', 'id="authorSel"'],
+  ['ext-x', xOut, 'timeline.html', 'id="authorFlt"'],
+  ['ext-pix', pixOut, 'gallery.html', 'id="authorSel"'],
+]) {{
+  const hit = arr.find((f) => f.relPath === fileName);
+  if (!hit || !hit.content.includes(needle) || !hit.content.includes('sortSel')) {{
+    throw new Error('Missing expected controls in ' + label);
+  }}
+  const m = hit.content.match(/<script>([\\s\\S]*)<\\/script>/);
+  if (!m) throw new Error('Missing <script> in ' + label);
+  new vm.Script(m[1]);
+}}
+console.log('EXT_HTML_EXPORT_OK');
+"""
+        r = subprocess.run([node_bin, "-e", js], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, f"stderr:\n{r.stderr}\nstdout:\n{r.stdout}")
+        self.assertIn("EXT_HTML_EXPORT_OK", r.stdout)
+
+    def test_archive_ledger_python_hub_and_extension_interchange(self):
+        """Verify persistent JSON ledger skips moved files & interchanges between Python Hub and Extension."""
+        from archive_helpers import (
+            build_smart_ledger_filename,
+            clear_account_ledger,
+            export_ledger_bundle,
+            import_ledger_bundle,
+            load_account_ledger,
+            record_account_ledger,
+        )
+        import serve as hub_serve
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("Node.js runtime required")
+
+        orig_data_dir = hub_serve.DATA_DIR
+        orig_cfg = hub_serve.CONFIG_FILE
+        orig_ledger = hub_serve.USE_LEDGER
+
+        class _MediaHandler(urllib.request.BaseHTTPRequestHandler if False else __import__("http.server").server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+            def do_GET(self):
+                body = b"\xff\xd8\xff\xe0" + b"MEDIA_BYTES"
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        media_srv = ThreadingHTTPServer(("127.0.0.1", 0), _MediaHandler)
+        media_port = media_srv.server_address[1]
+        threading.Thread(target=media_srv.serve_forever, daemon=True).start()
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            hub_serve.DATA_DIR = root
+            hub_serve.CONFIG_FILE = root / "hub_cfg.json"
+            hub_serve.USE_LEDGER = False
+            hub_srv_http = ThreadingHTTPServer(("127.0.0.1", 0), hub_serve.build_handler(0))
+            hub_port = hub_srv_http.server_address[1]
+            threading.Thread(target=hub_srv_http.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{hub_port}"
+
+            try:
+                # Verify smart naming rules across all 4 platforms
+                self.assertEqual(build_smart_ledger_filename("instagram", "dd_cx_uy", {"archive_mode": "profile", "posts": []}), "ig_dd_cx_uy_ledger.json")
+                self.assertEqual(build_smart_ledger_filename("instagram", "dd_cx_uy", {"archive_mode": "saved", "posts": [{"collection_name": "guitar", "sources": ["saved"]}]}), "ig_dd_cx_uy_saved_guitar_ledger.json")
+                self.assertEqual(build_smart_ledger_filename("x", "bookmarks", {"archive_mode": "bookmarks", "posts": [{"collection_name": "UI"}]}), "x_bookmarks_UI_ledger.json")
+                self.assertEqual(build_smart_ledger_filename("x", "likes", {"archive_mode": "likes", "posts": []}), "x_likes_ledger.json")
+                self.assertEqual(build_smart_ledger_filename("pinterest", "pin_u", {"posts": [{"board_path": ["Chibi", "Warm Up"]}]}), "pinterest_pin_u_Chibi_Warm_Up_ledger.json")
+                self.assertEqual(build_smart_ledger_filename("pixiv", "bookmarks", {"archive_mode": "bookmarks", "posts": []}), "pixiv_bookmarks_ledger.json")
+
+                # 1. Run ig_download.py writing to root/IG/mover with explicit ledger file + collection name
+                ig_mf = root / "ig_mf.json"
+                ig_mf.write_text(json.dumps({
+                    "platform": "instagram",
+                    "username": "mover",
+                    "archive_mode": "saved",
+                    "posts": [{
+                        "shortcode": "MOV1",
+                        "taken_at": 1711111111,
+                        "owner_username": "alice",
+                        "sources": ["saved"],
+                        "collection_name": "guitar",
+                        "media": [{"type": "image", "url": f"http://127.0.0.1:{media_port}/m.jpg", "selected": True}],
+                    }],
+                }), encoding="utf-8")
+                ledger_fp = root / "_ledger" / "instagram_mover.json"
+                ig_out = root / "IG" / "mover"
+
+                r1 = subprocess.run([
+                    sys.executable, str(DOWNLOADER_DIR / "ig_download.py"), str(ig_mf),
+                    "--out-dir", str(ig_out), "--ledger-file", str(ledger_fp), "--lang", "en",
+                ], capture_output=True, text=True, encoding="utf-8")
+                self.assertEqual(r1.returncode, 0, r1.stderr)
+                self.assertTrue(ledger_fp.is_file())
+                self.assertTrue((ig_out / "ig_mover_saved_guitar_ledger.json").is_file())
+                l_ids, l_ts = load_account_ledger(ledger_fp)
+                self.assertIn("MOV1", l_ids)
+                self.assertIn(1711111111, l_ts)
+
+                # Simulate user moving all files out of ig_out!
+                shutil.rmtree(ig_out)
+                ig_out.mkdir(parents=True)
+
+                # With --use-ledger: MOV1 is STILL skipped even though ig_out is empty
+                r_skip = subprocess.run([
+                    sys.executable, str(DOWNLOADER_DIR / "ig_download.py"), str(ig_mf),
+                    "--out-dir", str(ig_out), "--ledger-file", str(ledger_fp), "--use-ledger", "--lang", "en",
+                ], capture_output=True, text=True, encoding="utf-8")
+                self.assertEqual(r_skip.returncode, 0, r_skip.stderr)
+                self.assertEqual(len(list(ig_out.rglob("*.jpg"))), 0)
+                self.assertIn('"skipped": 1', r_skip.stdout)
+
+                # 2. Hub HTTP: toggle use_ledger -> /api/known-ids & /api/local-status recognize MOV1 despite empty folder
+                req_set = urllib.request.Request(
+                    f"{base}/api/settings",
+                    data=json.dumps({"use_ledger": True}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_set) as resp:
+                    self.assertTrue(json.loads(resp.read().decode("utf-8"))["use_ledger"])
+
+                with urllib.request.urlopen(f"{base}/api/known-ids?platform=instagram&username=mover") as resp:
+                    known = json.loads(resp.read().decode("utf-8"))
+                    self.assertIn("MOV1", known["ids"])
+                    self.assertIn(1711111111, known["timestamps"])
+
+                # Export ledger bundle from Hub -> clear -> verify cleared -> import back!
+                with urllib.request.urlopen(f"{base}/api/ledger/export") as resp:
+                    bundle = json.loads(resp.read().decode("utf-8"))
+                self.assertIn("instagram:mover", bundle["accounts"])
+
+                req_clr = urllib.request.Request(
+                    f"{base}/api/ledger/clear",
+                    data=json.dumps({"platform": "instagram", "username": "mover"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_clr) as resp:
+                    self.assertTrue(json.loads(resp.read().decode("utf-8"))["cleared"])
+                self.assertFalse(ledger_fp.is_file())
+
+                # 3. Verify Extension exportLedgerBundle / importLedgerBundle + Folder Mode use_ledger round-trip!
+                bundle_json = json.dumps(bundle)
+                js = f"""
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+const storeSrc = fs.readFileSync({json.dumps(str(SRC_EXT_DIR / "ext-store.js"))}, 'utf8');
+const expSrc = fs.readFileSync({json.dumps(str(SRC_EXT_DIR / "ext-exporters.js"))}, 'utf8');
+const dlSrc = fs.readFileSync({json.dumps(str(SRC_EXT_DIR / "ext-downloader.js"))}, 'utf8');
+const ctx = {{
+  globalThis: {{}}, URL, Blob, TextDecoder, TextEncoder, Uint8Array, Array, Object, Set, Map, Math, Date, String, Number, Promise, JSON,
+  setTimeout, clearTimeout, AbortController,
+}};
+ctx.globalThis = ctx;
+ctx.self = ctx;
+vm.runInNewContext(storeSrc, ctx);
+vm.runInNewContext(expSrc, ctx);
+vm.runInNewContext(dlSrc, ctx);
+
+(async () => {{
+  const imported = await ctx.MMHExtStore.importLedgerBundle({bundle_json});
+  assert.equal(imported.accounts_imported, 1);
+  assert.equal(imported.ids_added, 1);
+  const rec = await ctx.MMHExtStore.getDownloadedIds('instagram', 'mover');
+  assert.ok(rec.ids.includes('MOV1'));
+  assert.ok(rec.timestamps.includes(1711111111));
+
+  // Folder mode with use_ledger=true skips MOV1 even when folder is empty AND auto-saves smart ledger JSON!
+  const writtenPaths = [];
+  function makeDir(name, prefix = '') {{
+    const subs = new Map();
+    const full = prefix ? prefix + '/' + name : name;
+    return {{
+      name,
+      async getDirectoryHandle(n, o) {{ if (!subs.has(n)) subs.set(n, makeDir(n, full)); return subs.get(n); }},
+      async getFileHandle(n, o) {{
+        if (!o || !o.create) throw new Error('missing');
+        return {{
+          async createWritable() {{
+            return {{
+              async write() {{ writtenPaths.push(full + '/' + n); }},
+              async close() {{}},
+            }};
+          }},
+        }};
+      }},
+      async *values() {{}},
+    }};
+  }}
+  const res = await ctx.MMHExtDownloader.runDownloadJob(
+    {{ platform: 'instagram', username: 'mover', archive_mode: 'saved', posts: [{{ shortcode: 'MOV1', taken_at: 1711111111, sources: ['saved'], collection_name: 'guitar', media: [{{ type: 'image', url: 'https://scontent/a.jpg', selected: true }}] }}] }},
+    {{ use_ledger: true, split_folders: true, save_captions: true }},
+    {{ dirHandle: makeDir('Root'), fetchFn: async () => {{ throw new Error('Unexpected fetch'); }}, store: ctx.MMHExtStore, exporters: ctx.MMHExtExporters }}
+  );
+  assert.equal(res.summary.downloaded, 0);
+  assert.equal(res.summary.skipped, 1);
+  assert.ok(writtenPaths.some((p) => p.endsWith('/ig_mover_saved_guitar_ledger.json')), 'Expected auto-saved smart ledger in folder: ' + JSON.stringify(writtenPaths));
+
+  const reExport = await ctx.MMHExtStore.exportLedgerBundle();
+  console.log(JSON.stringify(reExport));
+}})().catch((e) => {{ console.error(e); process.exit(1); }});
+"""
+                r_node = subprocess.run([node_bin, "-e", js], capture_output=True, text=True, encoding="utf-8")
+                self.assertEqual(r_node.returncode, 0, r_node.stderr)
+                ext_bundle = json.loads(r_node.stdout.strip().splitlines()[-1])
+
+                imp_res = import_ledger_bundle(root / "_ledger", ext_bundle)
+                self.assertEqual(imp_res["accounts_imported"], 1)
+                self.assertEqual(imp_res["ids_added"], 1)
+                self.assertTrue(clear_account_ledger(ledger_fp))
+                self.assertEqual(record_account_ledger(ledger_fp, "x", "u", []), (0, 0))
+
+                # 4. Verify IG live header count override & Reels cursor/loop guard
+                ig_js = f"""
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+const igSrc = fs.readFileSync({json.dumps(str(REPO_ROOT / "userscript" / "ig-archiver.user.js"))}, 'utf8');
+let exposed = null;
+const ctx = {{
+  globalThis: {{}}, URL, URLSearchParams, Set, Map, WeakSet, Array, Object, Math, Date, String, Number, Promise, JSON,
+  navigator: {{ language: 'en-US' }},
+  location: {{ origin: 'https://www.instagram.com', pathname: '/cafeina_yuichan_82/', href: 'https://www.instagram.com/cafeina_yuichan_82/' }},
+  XMLHttpRequest: Object.assign(function() {{}}, {{ prototype: {{ open() {{}}, send() {{}}, setRequestHeader() {{}}, addEventListener() {{}} }} }}),
+  fetch: async () => ({{ ok: true, text: async () => '{{}}' }}),
+  __IG_ARCHIVER_EXPOSE__: (o) => {{ exposed = o; }},
+}};
+ctx.globalThis = ctx;
+ctx.window = ctx;
+ctx.pageWin = ctx;
+ctx.unsafeWindow = ctx;
+vm.runInNewContext(igSrc, ctx);
+
+const varsMax = {{ data: {{ max_id: 'old', include_feed_video: true }} }};
+exposed.setCursorOnVariables(varsMax, null);
+assert.equal(varsMax.data.max_id, null);
+exposed.setCursorOnVariables(varsMax, 'next_123');
+assert.equal(varsMax.data.max_id, 'next_123');
+
+const guard = exposed.createPageLoopGuard();
+assert.equal(guard(['A', 'B']), false);
+assert.equal(guard(['C', 'D']), false);
+assert.equal(guard(['C', 'D']), false);
+assert.equal(guard(['C', 'D']), true, '2nd duplicate page must stall');
+const emptyGuard = exposed.createPageLoopGuard();
+assert.equal(emptyGuard([]), false);
+assert.equal(emptyGuard([]), true, '2nd empty page must stall');
+
+exposed.state.expectedPostCount = 1080;
+exposed.scanDocForProfileAndInitialPosts({{
+  querySelectorAll: () => [],
+  querySelector: (sel) => sel.includes('header') ? {{ innerText: '1,084 posts\\n15.2k followers' }} : null,
+}}, 'cafeina_yuichan_82');
+assert.equal(exposed.state.expectedPostCount, 1084);
+console.log('IG_GUARD_OK');
+"""
+                r_ig = subprocess.run([node_bin, "-e", ig_js], capture_output=True, text=True, encoding="utf-8")
+                self.assertEqual(r_ig.returncode, 0, r_ig.stderr)
+                self.assertIn("IG_GUARD_OK", r_ig.stdout)
+            finally:
+                hub_srv_http.shutdown()
+                hub_srv_http.server_close()
+                media_srv.shutdown()
+                media_srv.server_close()
+                hub_serve.DATA_DIR = orig_data_dir
+                hub_serve.CONFIG_FILE = orig_cfg
+                hub_serve.USE_LEDGER = orig_ledger
 
 
 if __name__ == "__main__":

@@ -169,6 +169,21 @@ assert.equal(ptArt.articleIncomplete, false);
 assert.equal(ptArt.blocks.length, 2);
 assert.equal(ptArt.blocks[0].text, 'Para one.');
 
+// plain_text + media_entities without content_state must stay incomplete (so hydration fetches placement) AND preserve media_entities!
+const ptWithMediaMedia = [];
+const ptWithMedia = parseArticleContent({
+  rest_id: 'a2',
+  title: 'Partial Article With Media',
+  plain_text: 'Para one.',
+  media_entities: [
+    { media_id: 'm1', media_info: { __typename: 'ApiImage', original_img_url: 'https://pbs.twimg.com/media/pt_img.jpg' } },
+    { media_id: 'm2', media_info: { __typename: 'ApiVideo', video_info: { variants: [{ content_type: 'video/mp4', bitrate: 832000, url: 'https://video.twimg.com/pt_vid.mp4' }] } } },
+  ],
+}, ptWithMediaMedia);
+assert.equal(ptWithMedia.articleIncomplete, true);
+assert.equal(ptWithMediaMedia.length, 2);
+assert.equal(ptWithMediaMedia[1].type, 'video');
+
 // 2d. Livestream broadcast card detection
 const liveTweetRaw = {
   rest_id: '1900000000000000555',

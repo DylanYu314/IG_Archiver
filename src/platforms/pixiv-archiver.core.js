@@ -1355,17 +1355,17 @@
           return;
         }
       } catch (_) {}
-      setStatus(t.hubOffline, 'error', mode);
+      setStatus(mmhTransport.formatSendError(null, t === I18N.zh ? 'zh' : 'en', t.hubOffline), 'error', mode);
       updateUI();
     };
-    const onError = () => {
-      setStatus(t.hubOffline, 'error', mode);
+    const onError = (r) => {
+      setStatus(mmhTransport.formatSendError(r, t === I18N.zh ? 'zh' : 'en', t.hubOffline), 'error', mode);
       updateUI();
     };
 
     mmhTransport.postManifest(payload, HUB_API_URL, origFetch).then((r) => {
       if (r && r.ok) onSuccess(r.text);
-      else onError();
+      else onError(r);
     });
   }
 

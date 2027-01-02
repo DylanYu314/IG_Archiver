@@ -918,7 +918,7 @@
           <span class="tip" id="tipSplit">?</span>
         </label>
         <label class="opt-item">
-          <input type="checkbox" id="optSaveCaptions" />
+          <input type="checkbox" id="optSaveCaptions" checked />
           <span id="lblSaveCaptions"></span>
           <span class="tip" id="tipSaveCaptions">?</span>
         </label>
@@ -994,11 +994,25 @@
         </label>
       </div>
 
+      <label class="opt-item">
+        <input type="checkbox" id="optUseLedger" />
+        <span id="lblUseLedger"></span>
+        <span class="tip" id="tipUseLedger">?</span>
+      </label>
+
       <button id="advToggleBtn" class="ghost" type="button"></button>
       <span id="jobStatus"></span>
     </div>
 
     <div class="adv-drawer" id="advDrawer">
+      <div class="plat-opts-group" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <button id="exportLedgerBtn" class="ghost" type="button"></button>
+        <button id="exportAllLedgerBtn" class="ghost" type="button"></button>
+        <button id="importLedgerBtn" class="ghost" type="button"></button>
+        <input type="file" id="importLedgerFile" accept="application/json,.json" style="display:none" />
+        <button id="clearLedgerBtn" class="ghost" type="button"></button>
+        <span id="ledgerStatus" style="font-size:12px;color:#34d399"></span>
+      </div>
       <label class="opt-item">
         <input type="checkbox" id="optDryRun" />
         <span id="lblDryRun"></span>
@@ -1176,7 +1190,7 @@
         tipPreferYtdlp: '开启后会通过 yt-dlp + ffmpeg 合并下载 1080p 原画视频（速度稍慢但画质更高）。',
         lblSplit: '按分类建子文件夹',
         tipSplit: '在账号文件夹里自动分出 posts / reels / tagged / saved/<合集> / stories 子目录。',
-        lblSaveCaptions: '同时导出文案 (captions.md)',
+        lblSaveCaptions: '同时导出配文 & 本地浏览页 (captions.md + gallery.html)',
         tipSaveCaptions: '在账号文件夹生成 captions.md，保存每条帖子的文字、原作者、合集与本地文件链接。',
         lblXExportMode: '导出模式:',
         xModeHtml: '图文 + 离线 HTML 阅读页',
@@ -1193,7 +1207,7 @@
         xVid480: '≤ 480p',
         lblXSplit: '按分类建子文件夹',
         lblPinSplit: '按画板建子文件夹',
-        lblPinSaveMeta: '导出 Pin 索引 (pins.md)',
+        lblPinSaveMeta: '导出 Pin 索引 & 本地浏览页 (pins.md + gallery.html)',
         tipPinSaveMeta: '在账号文件夹生成 pins.md，记录每条 Pin 的标题、描述、所属画板、来源外链与本地文件链接。',
         lblPixivUgoira: '动图格式:',
         pixivUgoiraMp4: 'MP4 视频 (推荐)',
@@ -1217,6 +1231,15 @@
         tipDryRun: '只统计将下载多少个文件、检查链接是否过期，不会真正写入文件。',
         lblForce: '强制覆盖重下',
         tipForce: '即使本地文件夹里已有同名文件也重新下载覆盖。',
+        lblUseLedger: '移走文件防重账本',
+        tipUseLedger: '开启后同步记忆独立 JSON 账本，把已下文件剪切移走也不会重复抓/重复下；若想补下误删文件可关掉或清空该账号账本。',
+        exportLedgerBtn: '📤 导出当前账号账本',
+        exportAllLedgerBtn: '📦 导出全部总账本',
+        importLedgerBtn: '📥 导入账本 JSON',
+        clearLedgerBtn: '🗑 清空本账号账本',
+        ledgerImported: (a, n) => `✓ 已合并 ${a} 个账号（新增 ${n} 条记录）`,
+        ledgerCleared: '✓ 已清空当前账号账本记录',
+        ledgerErr: (e) => `账本操作失败: ${e}`,
         lblOnly: '下载范围:',
         onlyAll: '全部内容',
         onlyDirect: '仅图片/直链视频',
@@ -1255,10 +1278,10 @@
         platDownloaderMissing: (p) => `ℹ️ 当前平台的本地下载引擎 (${p}) 尚未安装，现支持预览、筛选与导出 JSON；安装对应下载器后即可一键下载。`,
         sumRunning: '⏳ 正在后台下载（日志实时更新中）...',
         sumDownloaded: (n) => `新下载 ${n}`,
-        sumSkipped: (n) => `本地已有跳过 ${n}`,
+        sumSkipped: (n) => `已跳过(磁盘/账本) ${n}`,
         sumFailed: (n) => `失败 ${n}`,
         sumRemaining: (n) => `未跑剩余 ${n}`,
-        diagAllSkipped: '💡 所有选中文件均已存在于本地文件夹，因此自动跳过。若想重新下载，可在「⚙ 高级设置」中勾选「强制覆盖重下」。',
+        diagAllSkipped: '💡 所有选中文件已在本地文件夹或「移走文件防重账本」中存在记录，因此自动跳过。若你是删除了本地文件想重新补下，请取消勾选「移走文件防重账本」（或在高级设置清空本账号账本 / 勾选强制重下）再点下载。',
         diagExpired: '💡 部分直链返回 HTTP 403/410：在 X 等平台常见原因是原帖/媒体已被作者删除、版权下架或账号受限（刷新重试通常也无法恢复）；若来自 Instagram 等短时效签名链平台，回原网页重点一次「发送到总控台」后再试即可。',
         diagCrossFolder: (n) => `ℹ️ 跨夹重合提示：本次新下载的文件中有 ${n} 个在同账号其他子目录（如 likes/ 与 bookmarks/）已存在历史副本。已按多夹各自完整保留、未删任何一方，详情见下方日志。`,
         diag429: '💡 触发了平台限流（HTTP 429）：请稍等 3–5 分钟后点击上方「🔄 重试失败项」，或在高级设置中限制分批数量。',
@@ -1402,7 +1425,7 @@
         tipPreferYtdlp: 'Fetch 1080p DASH videos via yt-dlp + ffmpeg instead of 720p Embed MP4s.',
         lblSplit: 'Sort into Subfolders',
         tipSplit: 'Automatically organize into posts / reels / tagged / saved/<collection> / stories subfolders.',
-        lblSaveCaptions: 'Export Captions (captions.md)',
+        lblSaveCaptions: 'Export Captions & Offline Gallery (captions.md + gallery.html)',
         tipSaveCaptions: 'Also write captions.md with post text, author, collection, and local media links.',
         lblXExportMode: 'Export Mode:',
         xModeHtml: 'Posts + Offline HTML Reader',
@@ -1419,7 +1442,7 @@
         xVid480: '≤ 480p',
         lblXSplit: 'Sort into Subfolders',
         lblPinSplit: 'Sort by Board',
-        lblPinSaveMeta: 'Export Pin Index (pins.md)',
+        lblPinSaveMeta: 'Export Pin Index & Offline Gallery (pins.md + gallery.html)',
         tipPinSaveMeta: 'Also write pins.md with titles, descriptions, board names, original source URLs, and local media links.',
         lblPixivUgoira: 'Ugoira:',
         pixivUgoiraMp4: 'MP4 Video (Default)',
@@ -1443,6 +1466,15 @@
         tipDryRun: 'Preview file counts and check for expired URLs without downloading anything.',
         lblForce: 'Force Re-download',
         tipForce: 'Download and overwrite even if matching files already exist on disk.',
+        lblUseLedger: 'Archive Ledger (Skip Moved)',
+        tipUseLedger: 'Remember archived IDs in a portable JSON ledger so moving files elsewhere will never trigger duplicate fetches or downloads.',
+        exportLedgerBtn: '📤 Export Account Ledger',
+        exportAllLedgerBtn: '📦 Export All Accounts',
+        importLedgerBtn: '📥 Import Ledger JSON',
+        clearLedgerBtn: '🗑 Clear Account Ledger',
+        ledgerImported: (a, n) => `✓ Merged ${a} account(s) (+${n} IDs)`,
+        ledgerCleared: '✓ Cleared ledger for current account',
+        ledgerErr: (e) => `Ledger error: ${e}`,
         lblOnly: 'Scope:',
         onlyAll: 'Everything',
         onlyDirect: 'Photos & direct MP4s only',
@@ -1481,10 +1513,10 @@
         platDownloaderMissing: (p) => `ℹ️ Local downloader for "${p}" is not installed yet. You can preview, filter, and export JSON now; direct downloads activate once its downloader is added.`,
         sumRunning: '⏳ Downloading in background (live log below)...',
         sumDownloaded: (n) => `Downloaded ${n}`,
-        sumSkipped: (n) => `Skipped (on disk) ${n}`,
+        sumSkipped: (n) => `Skipped (disk/ledger) ${n}`,
         sumFailed: (n) => `Failed ${n}`,
         sumRemaining: (n) => `Remaining ${n}`,
-        diagAllSkipped: '💡 All selected files already exist on disk, so they were skipped. Enable "Force Re-download" under Advanced if you want to overwrite them.',
+        diagAllSkipped: '💡 All selected items were skipped because matching files exist on disk or in your Archive Ledger. To re-download deleted files, uncheck "Archive Ledger (Skip Moved)" (or Clear Account Ledger / Force Re-download in Advanced).',
         diagExpired: '💡 Some URLs returned HTTP 403/410: on X/social feeds this usually means the post or media was deleted/restricted by the author; on timed CDN links (like Instagram), re-send from the browser and retry.',
         diagCrossFolder: (n) => `ℹ️ Cross-folder note: ${n} newly downloaded file(s) already have a copy in another subfolder (e.g., likes/ vs bookmarks/). Both copies are preserved cleanly; check the log below for exact paths.`,
         diag429: '💡 Hit rate limit (HTTP 429): wait 3–5 minutes and click "🔄 Retry Failed", or lower batch size in Advanced.',
@@ -1576,6 +1608,7 @@
       extSaveMode: 'folder',
       extDirHandle: null,
       desktopMode: false,
+      useLedger: false,
       dataDir: '',
       isCustomDataDir: false,
       toolTasks: {},
@@ -2167,6 +2200,12 @@
       $('#tipDryRun').title = t.tipDryRun;
       $('#lblForce').textContent = t.lblForce;
       $('#tipForce').title = t.tipForce;
+      $('#lblUseLedger').textContent = t.lblUseLedger;
+      $('#tipUseLedger').title = t.tipUseLedger;
+      $('#exportLedgerBtn').textContent = t.exportLedgerBtn;
+      $('#exportAllLedgerBtn').textContent = t.exportAllLedgerBtn;
+      $('#importLedgerBtn').textContent = t.importLedgerBtn;
+      $('#clearLedgerBtn').textContent = t.clearLedgerBtn;
       $('#lblOnly').textContent = t.lblOnly;
       const onlyOpts = $('#optOnly').options;
       onlyOpts[0].textContent = t.onlyAll;
@@ -3325,6 +3364,13 @@
       ) {
         state.extMode = true;
         state.extSaveMode = window.MMHExtDownloader.supportsDirectoryPicker() ? 'folder' : 'zip';
+        try {
+          const savedLedger = localStorage.getItem('mmh_use_ledger_v1');
+          state.useLedger = savedLedger === null ? true : savedLedger === '1';
+        } catch (_) {
+          state.useLedger = true;
+        }
+        $('#optUseLedger').checked = state.useLedger;
         state.hubMode = true;
         state.supportedPlatforms = { instagram: true, x: true, pinterest: true, pixiv: true };
         $('#refreshHubBtn').style.display = 'inline-block';
@@ -3346,6 +3392,8 @@
         if (!data.ok) return;
         state.hubMode = true;
         state.desktopMode = !!data.desktop_mode;
+        state.useLedger = !!data.use_ledger;
+        $('#optUseLedger').checked = state.useLedger;
         state.dataDir = String(data.data_dir || '');
         state.isCustomDataDir = !!data.is_custom_data_dir;
         state.env = data.env;
@@ -3383,6 +3431,7 @@
       const base = {
         dry_run: $('#optDryRun').checked,
         force: $('#optForce').checked,
+        use_ledger: $('#optUseLedger').checked,
         lang: state.lang,
       };
       if (state.platform === 'x') {
@@ -3764,6 +3813,115 @@
       state.showAdv = !state.showAdv;
       $('#advDrawer').classList.toggle('open', state.showAdv);
       applyStaticLang();
+    };
+
+    $('#optUseLedger').onchange = async () => {
+      state.useLedger = $('#optUseLedger').checked;
+      if (state.extMode) {
+        try { localStorage.setItem('mmh_use_ledger_v1', state.useLedger ? '1' : '0'); } catch (_) {}
+      } else if (state.hubMode) {
+        await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ use_ledger: state.useLedger }),
+        }).catch(() => {});
+      }
+      refreshLocalStatus();
+    };
+
+    async function downloadLedgerBundle(scopeAll) {
+      const t = getT();
+      const statusEl = $('#ledgerStatus');
+      try {
+        const useAccount = !scopeAll && state.platform && state.manifest?.username;
+        let bundle = null;
+        if (state.extMode && window.MMHExtStore) {
+          bundle = useAccount
+            ? await window.MMHExtStore.exportLedgerBundle(state.platform, state.manifest.username)
+            : await window.MMHExtStore.exportLedgerBundle();
+        } else if (state.hubMode) {
+          const qs = useAccount
+            ? `?platform=${encodeURIComponent(state.platform)}&username=${encodeURIComponent(state.manifest.username)}`
+            : '';
+          const r = await fetch(`/api/ledger/export${qs}`);
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          bundle = await r.json();
+        }
+        if (!bundle) return;
+        const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        let dlName = `mmh_archive_ledger_all_${new Date().toISOString().slice(0, 10)}.json`;
+        if (useAccount) {
+          if (window.MMHExtExporters && typeof window.MMHExtExporters.buildSmartLedgerFilename === 'function') {
+            dlName = window.MMHExtExporters.buildSmartLedgerFilename(state.platform, state.manifest);
+          } else {
+            const safeU = String(state.manifest.username || 'user').replace(/[^A-Za-z0-9._-]+/g, '_');
+            dlName = `${state.platform === 'instagram' ? 'ig' : state.platform}_${safeU}_ledger.json`;
+          }
+        }
+        a.download = dlName;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        statusEl.textContent = '';
+      } catch (err) {
+        statusEl.textContent = t.ledgerErr(String(err.message || err));
+      }
+    }
+
+    $('#exportLedgerBtn').onclick = () => downloadLedgerBundle(false);
+    $('#exportAllLedgerBtn').onclick = () => downloadLedgerBundle(true);
+
+    $('#importLedgerBtn').onclick = () => $('#importLedgerFile').click();
+    $('#importLedgerFile').onchange = async (e) => {
+      const f = e.target.files?.[0];
+      e.target.value = '';
+      if (!f) return;
+      const t = getT();
+      const statusEl = $('#ledgerStatus');
+      try {
+        const obj = JSON.parse(await f.text());
+        let res = null;
+        if (state.extMode && window.MMHExtStore) {
+          res = await window.MMHExtStore.importLedgerBundle(obj);
+        } else if (state.hubMode) {
+          const r = await fetch('/api/ledger/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(obj),
+          });
+          res = await r.json();
+          if (!r.ok || !res.ok) throw new Error(res?.error || 'Import failed');
+        }
+        if (res) {
+          statusEl.textContent = t.ledgerImported(res.accounts_imported || 0, (res.ids_added || 0) + (res.timestamps_added || 0));
+          refreshLocalStatus();
+        }
+      } catch (err) {
+        statusEl.textContent = t.ledgerErr(String(err.message || err));
+      }
+    };
+
+    $('#clearLedgerBtn').onclick = async () => {
+      if (!state.manifest?.username) return;
+      const t = getT();
+      const statusEl = $('#ledgerStatus');
+      try {
+        if (state.extMode && window.MMHExtStore) {
+          await window.MMHExtStore.clearDownloadedIds(state.platform, state.manifest.username);
+        } else if (state.hubMode) {
+          await fetch('/api/ledger/clear', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ platform: state.platform, username: state.manifest.username }),
+          });
+        }
+        statusEl.textContent = t.ledgerCleared;
+        refreshLocalStatus();
+      } catch (err) {
+        statusEl.textContent = t.ledgerErr(String(err.message || err));
+      }
     };
 
     $('#viewModeBtn').onclick = () => {

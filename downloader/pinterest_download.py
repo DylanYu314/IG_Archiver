@@ -32,6 +32,25 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
+try:
+    from archive_helpers import (
+        apply_post_mtime,
+        load_account_ledger,
+        record_account_ledger,
+        render_media_gallery_html,
+        resolve_ledger_file,
+        sync_smart_ledger_copy,
+    )
+except ImportError:
+    from downloader.archive_helpers import (
+        apply_post_mtime,
+        load_account_ledger,
+        record_account_ledger,
+        render_media_gallery_html,
+        resolve_ledger_file,
+        sync_smart_ledger_copy,
+    )
+
 BASE_DIR = Path(__file__).resolve().parent
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 VIDEO_EXTS = (".mp4", ".mov", ".webm", ".mkv")
@@ -289,6 +308,7 @@ def build_tasks(
                         "url": hls_url or get_pin_url(post),
                         "dest_dir": dest_dir,
                         "stem": stem,
+                        "taken_at": post.get("taken_at"),
                     }
                 )
                 continue
@@ -305,6 +325,7 @@ def build_tasks(
                     "dest_dir": dest_dir,
                     "stem": stem,
                     "ext": ext,
+                    "taken_at": post.get("taken_at"),
                 }
             )
 
@@ -342,6 +363,7 @@ def download_direct_task(task: dict, force: bool, retries: int = 3) -> dict:
     if not force:
         existing = existing_file_for_stem(dest_dir, stem, mtype)
         if existing is not None:
+            apply_post_mtime(existing, task.get("taken_at"))
             return {"status": "skip", "name": existing.name, "code": task["code"], "error_tag": None}
 
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -373,6 +395,7 @@ def download_direct_task(task: dict, force: bool, retries: int = 3) -> dict:
                 if tmp.stat().st_size == 0:
                     raise RuntimeError("Empty response body")
                 os.replace(tmp, final_dest)
+                apply_post_mtime(final_dest, task.get("taken_at"))
                 return {
                     "status": "ok",
                     "name": final_dest.name,
@@ -430,7 +453,9 @@ def run_hls_queue(hls_tasks: list[dict], force: bool, tr: dict) -> tuple[int, in
     pending = []
     skipped = 0
     for t in hls_tasks:
-        if not force and existing_file_for_stem(t["dest_dir"], t["stem"], "video") is not None:
+        existing_hls = None if force else existing_file_for_stem(t["dest_dir"], t["stem"], "video")
+        if existing_hls is not None:
+            apply_post_mtime(existing_hls, t.get("taken_at"))
             skipped += 1
         else:
             pending.append(t)
@@ -466,6 +491,7 @@ def run_hls_queue(hls_tasks: list[dict], force: bool, tr: dict) -> tuple[int, in
         combined = (res.stdout or "") + "\n" + (res.stderr or "")
         if res.returncode == 0:
             found = existing_file_for_stem(t["dest_dir"], t["stem"], "video")
+            apply_post_mtime(found, t.get("taken_at"))
             ok += 1
             print(tr["hls_ok"].format(code=t["code"], files=found.name if found else t["stem"]), flush=True)
         else:
@@ -488,7 +514,7 @@ def run_hls_queue(hls_tasks: list[dict], force: bool, tr: dict) -> tuple[int, in
     return ok, skipped, failed, errors, tags
 
 
-def write_pins_markdown(out_root: Path, username: str, selected_posts: list[dict]) -> Path:
+def write_pins_markdown(out_root: Path, username: str, selected_posts: list[dict], lang: str = "zh") -> Path:
     out_root.mkdir(parents=True, exist_ok=True)
     md_path = out_root / "pins.md"
     idx_path = out_root / ".mmh_archive_index.json"
@@ -544,6 +570,7 @@ def write_pins_markdown(out_root: Path, username: str, selected_posts: list[dict
         f"Exported: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} · Total Pins: {len(all_entries)}",
         "",
     ]
+    gallery_items: list[dict] = []
 
     for entry in all_entries:
         post = entry["post"]
@@ -569,13 +596,28 @@ def write_pins_markdown(out_root: Path, username: str, selected_posts: list[dict
             lines.append(f"- **Source**: [{src_url}]({src_url})")
 
         local_links: list[str] = []
+        gal_files: list[dict] = []
         for rel in entry.get("file_rels") or []:
             fpath = out_root / rel
             if fpath.is_file():
                 encoded = urllib.parse.quote(rel, safe="/")
                 local_links.append(f"[{fpath.name}](./{encoded})")
+                is_vid = fpath.suffix.lower() in VIDEO_EXTS
+                gal_files.append({"rel": rel, "type": "video" if is_vid else "image"})
         if local_links:
             lines.append(f"- **Files**: {', '.join(local_links)}")
+        if gal_files:
+            raw_ts = post.get("taken_at")
+            gallery_items.append({
+                "id": pid,
+                "author": f"@{owner}" if owner else "",
+                "group": board or "unsorted",
+                "taken_at": raw_ts if isinstance(raw_ts, (int, float)) else 0,
+                "title": title or (desc.splitlines()[0][:80] if desc else f"Pin {pid}"),
+                "text": desc,
+                "url": pin_url,
+                "files": gal_files,
+            })
 
         if desc and desc != title:
             lines.append("")
@@ -583,6 +625,10 @@ def write_pins_markdown(out_root: Path, username: str, selected_posts: list[dict
         lines.append("")
 
     md_path.write_text("\n".join(lines), encoding="utf-8")
+    (out_root / "gallery.html").write_text(
+        render_media_gallery_html(platform="pinterest", account=username, items=gallery_items, lang=lang),
+        encoding="utf-8",
+    )
     return md_path
 
 
@@ -604,6 +650,8 @@ def main(argv=None) -> int:
     ap.add_argument("--force", action="store_true", help=tr["arg_force"])
     ap.add_argument("--only-codes", default="", help=tr["arg_only_codes"])
     ap.add_argument("--out-dir", default="", help=tr["arg_out_dir"])
+    ap.add_argument("--use-ledger", action="store_true", help="Skip IDs already in archive ledger JSON")
+    ap.add_argument("--ledger-file", default="", help="Optional custom archive ledger JSON file")
     ap.add_argument("--lang", choices=("zh", "en"), default=lang, help=tr["arg_lang"])
     args = ap.parse_args(raw_argv)
 
@@ -634,19 +682,40 @@ def main(argv=None) -> int:
         flush=True,
     )
 
+    ledger_path = resolve_ledger_file(args.ledger_file, BASE_DIR, out_root, "pinterest", username)
+    ledger_ids, _ = load_account_ledger(ledger_path) if (args.use_ledger and not args.force) else (set(), set())
+    ledger_d_skip = 0
+    ledger_h_skip = 0
+    if args.use_ledger and not args.force and ledger_ids:
+        kept_d = []
+        for t in direct_tasks:
+            if t["code"] in ledger_ids and existing_file_for_stem(t["dest_dir"], t["stem"], t["type"]) is None:
+                ledger_d_skip += 1
+            else:
+                kept_d.append(t)
+        direct_tasks = kept_d
+
+        kept_h = []
+        for t in hls_tasks:
+            if t["code"] in ledger_ids and existing_file_for_stem(t["dest_dir"], t["stem"], "video") is None:
+                ledger_h_skip += 1
+            else:
+                kept_h.append(t)
+        hls_tasks = kept_h
+
     if args.dry_run:
         dp = sum(
             1
             for t in direct_tasks
             if args.force or existing_file_for_stem(t["dest_dir"], t["stem"], t["type"]) is None
         )
-        de = len(direct_tasks) - dp
+        de = len(direct_tasks) - dp + ledger_d_skip
         hp = sum(
             1
             for t in hls_tasks
             if args.force or existing_file_for_stem(t["dest_dir"], t["stem"], "video") is None
         )
-        hs = len(hls_tasks) - hp
+        hs = len(hls_tasks) - hp + ledger_h_skip
         print(tr["dry_run_summary"].format(dp=dp, de=de, hp=hp, hs=hs), flush=True)
         emit_hub_summary(
             {
@@ -656,7 +725,7 @@ def main(argv=None) -> int:
                 "failed": 0,
                 "remaining": 0,
                 "pending": dp + hp,
-                "total": len(direct_tasks) + len(hls_tasks),
+                "total": len(direct_tasks) + len(hls_tasks) + ledger_d_skip + ledger_h_skip,
                 "failed_codes": [],
                 "error_tags": [],
             }
@@ -664,10 +733,11 @@ def main(argv=None) -> int:
         return 0
 
     ok_cnt = 0
-    skip_cnt = 0
+    skip_cnt = ledger_d_skip + ledger_h_skip
     err_cnt = 0
     failed_items: list[tuple[str, str]] = []
     error_tags: set[str] = set()
+    succeeded_codes: set[str] = set()
 
     if direct_tasks:
         workers = max(1, min(16, args.workers))
@@ -678,9 +748,11 @@ def main(argv=None) -> int:
                 res = fut.result()
                 if res["status"] == "ok":
                     ok_cnt += 1
+                    succeeded_codes.add(res["code"])
                     print(tr["cdn_ok"].format(name=res["name"]), flush=True)
                 elif res["status"] == "skip":
                     skip_cnt += 1
+                    succeeded_codes.add(res["code"])
                 else:
                     err_cnt += 1
                     failed_items.append((res["code"], res.get("msg") or "error"))
@@ -693,11 +765,19 @@ def main(argv=None) -> int:
         ok_cnt += h_ok
         skip_cnt += h_skip
         err_cnt += h_err
+        h_fail_set = {c for c, _ in h_errors}
+        for t in hls_tasks:
+            if t["code"] not in h_fail_set:
+                succeeded_codes.add(t["code"])
         failed_items.extend(h_errors)
         error_tags.update(h_tags)
 
+    if succeeded_codes:
+        record_account_ledger(ledger_path, "pinterest", username, succeeded_codes)
+        sync_smart_ledger_copy(ledger_path, out_root, "pinterest", username, manifest_path)
+
     if args.save_metadata and selected_posts:
-        md_path = write_pins_markdown(out_root, username, selected_posts)
+        md_path = write_pins_markdown(out_root, username, selected_posts, lang=args.lang)
         print(tr["meta_saved"].format(path=md_path, n=len(selected_posts)), flush=True)
 
     if failed_items:
