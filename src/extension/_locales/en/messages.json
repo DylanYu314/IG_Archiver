@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "Media Manifest Hub",
+    "description": "Extension name shown in browser and store listing"
+  },
+  "extShortName": {
+    "message": "Manifest Hub",
+    "description": "Short extension name"
+  },
+  "extDesc": {
+    "message": "Local-first media manifest capture & visual archive picker with optional local Hub companion. 100% local.",
+    "description": "Short summary description (max 132 characters)"
+  }
+}

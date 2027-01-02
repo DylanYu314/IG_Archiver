@@ -804,6 +804,30 @@
       color: #7dd3fc;
       font-size: 12px;
     }
+    .support-pills {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .support-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      text-decoration: none;
+      color: #cbd5e1;
+      border: 1px solid var(--border);
+      background: #1a202c;
+    }
+    .support-pill:hover {
+      border-color: var(--accent);
+      color: #fff;
+      background: rgba(59, 130, 246, 0.16);
+    }
   </style>
 </head>
 <body>
@@ -830,6 +854,10 @@
       <span>→</span>
       <span class="step" id="step3"></span>
       <span class="env-pills" id="envPills"></span>
+      <span class="support-pills">
+        <a href="https://ko-fi.com/dlany" target="_blank" rel="noopener noreferrer" class="support-pill" id="kofiLink" title="Support on Ko-fi">☕ Ko-fi</a>
+        <a href="https://afdian.com/a/dlany" target="_blank" rel="noopener noreferrer" class="support-pill" id="afdianHubLink" title="爱发电赞助支持">⚡ 爱发电</a>
+      </span>
     </div>
 
     <div class="row" id="controls" style="display:none">
@@ -1091,6 +1119,7 @@
         step1: '1. 在浏览器脚本点「发送到总控台」',
         step2: '2. 勾选要保留的内容',
         step3: '3. 点击开始下载',
+        afdianBtn: '⚡ 爱发电',
         offlinePill: '离线模式（运行 start.bat 可直接下载）',
         tab_all: '全部',
         tab_post: '帖子',
@@ -1230,7 +1259,8 @@
         sumFailed: (n) => `失败 ${n}`,
         sumRemaining: (n) => `未跑剩余 ${n}`,
         diagAllSkipped: '💡 所有选中文件均已存在于本地文件夹，因此自动跳过。若想重新下载，可在「⚙ 高级设置」中勾选「强制覆盖重下」。',
-        diagExpired: '💡 部分图片/直链已过期（HTTP 403/410）：请回到原网页重新点一次「发送到总控台」获取新链接，再点下载（已下文件会自动跳过）。',
+        diagExpired: '💡 部分直链返回 HTTP 403/410：在 X 等平台常见原因是原帖/媒体已被作者删除、版权下架或账号受限（刷新重试通常也无法恢复）；若来自 Instagram 等短时效签名链平台，回原网页重点一次「发送到总控台」后再试即可。',
+        diagCrossFolder: (n) => `ℹ️ 跨夹重合提示：本次新下载的文件中有 ${n} 个在同账号其他子目录（如 likes/ 与 bookmarks/）已存在历史副本。已按多夹各自完整保留、未删任何一方，详情见下方日志。`,
         diag429: '💡 触发了平台限流（HTTP 429）：请稍等 3–5 分钟后点击上方「🔄 重试失败项」，或在高级设置中限制分批数量。',
         diagLogin: '💡 被登录墙或私密权限拦截：请在「⚙ 高级设置」中选择「浏览器登录态 (Cookies)」（Windows 选 Chrome 需先关闭浏览器，推荐 Firefox），然后点「🔄 重试失败项」。',
         diagNoYtdlp: '💡 未检测到 yt-dlp：请在终端运行 pip install -U yt-dlp，重启 start.bat 后点「🔄 重试失败项」。',
@@ -1315,6 +1345,7 @@
         step1: '1. Click "Send to Hub" in browser',
         step2: '2. Pick posts & media',
         step3: '3. Download locally',
+        afdianBtn: '⚡ Afdian',
         offlinePill: 'Offline mode (run start.bat / start.sh for direct downloads)',
         tab_all: 'All',
         tab_post: 'Posts',
@@ -1454,7 +1485,8 @@
         sumFailed: (n) => `Failed ${n}`,
         sumRemaining: (n) => `Remaining ${n}`,
         diagAllSkipped: '💡 All selected files already exist on disk, so they were skipped. Enable "Force Re-download" under Advanced if you want to overwrite them.',
-        diagExpired: '💡 Some CDN URLs expired (HTTP 403/410): click "Send to Hub" in the browser again to refresh links, then re-run (existing files are skipped).',
+        diagExpired: '💡 Some URLs returned HTTP 403/410: on X/social feeds this usually means the post or media was deleted/restricted by the author; on timed CDN links (like Instagram), re-send from the browser and retry.',
+        diagCrossFolder: (n) => `ℹ️ Cross-folder note: ${n} newly downloaded file(s) already have a copy in another subfolder (e.g., likes/ vs bookmarks/). Both copies are preserved cleanly; check the log below for exact paths.`,
         diag429: '💡 Hit rate limit (HTTP 429): wait 3–5 minutes and click "🔄 Retry Failed", or lower batch size in Advanced.',
         diagLogin: '💡 Blocked by login wall / private media: choose Browser Cookies in Advanced (close Chrome on Windows first, or use Firefox) and click "🔄 Retry Failed".',
         diagNoYtdlp: '💡 yt-dlp not found: run "pip install -U yt-dlp", restart start.bat, then click "🔄 Retry Failed".',
@@ -2065,6 +2097,8 @@
       $('#step1').textContent = t.step1;
       $('#step2').textContent = t.step2;
       $('#step3').textContent = t.step3;
+      const afEl = $('#afdianHubLink');
+      if (afEl) afEl.textContent = t.afdianBtn;
 
       renderPlatformBadge();
       renderPlatformControls();
@@ -3151,6 +3185,9 @@
       if (tags.has('ffmpeg_error')) tips.push(t.diagFfmpeg);
       if (tags.has('desktop_companion_optional') && sum && sum.companion_needed > 0) {
         tips.push(t.diagCompanionOptional(sum.companion_needed));
+      }
+      if (sum && sum.cross_folder_copies > 0) {
+        tips.push(t.diagCrossFolder(sum.cross_folder_copies));
       }
       if (tips.length === 0 && (job.status === 'error' || job.status === 'partial' || (sum && sum.failed > 0))) {
         tips.push(t.diagGeneric);

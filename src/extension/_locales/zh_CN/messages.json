@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "Media Manifest Hub",
+    "description": "Extension name shown in browser and store listing"
+  },
+  "extShortName": {
+    "message": "Manifest Hub",
+    "description": "Short extension name"
+  },
+  "extDesc": {
+    "message": "100% 本地优先的媒体清单采集与可视化筛选归档工具：零弹窗分文件夹保存、增量去重与离线导出，可搭配本地总控台。",
+    "description": "Short summary description (max 132 characters)"
+  }
+}

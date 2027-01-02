@@ -41,18 +41,19 @@ MEDIA_EXTS = {
 }
 PIXIV_EXTS = MEDIA_EXTS | {".zip"}
 IG_EPOCH_MS = 1314220021721
-IG_UTC_PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_UTC(?:$|_)")
+IG_UTC_PREFIX_RE = re.compile(r"^(?:@[A-Za-z0-9._-]+_)?(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_UTC(?:$|_)")
 IG_SAVED_CODE_RE = re.compile(
-    r"^(?:\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_UTC|no_date)_(?:@[A-Za-z0-9._-]+_)?(story_\d+|[A-Za-z0-9_-]{5,30})(?:_\d+)?$"
+    r"^(?:@[A-Za-z0-9._-]+_)?(?:\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_UTC|no_date)_(?:@[A-Za-z0-9._-]+_)?(story_\d+|[A-Za-z0-9_-]{5,30})(?:_\d+)?$"
 )
 X_STEM_RE = re.compile(
-    r"^(?:(?:\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_UTC_|no_date_)(?:quote_)?(?:@[A-Za-z0-9._-]+_)?|\d{2}_(?:cover|asset)_)(\d{5,22})(?:_\d+)?$"
+    r"^(?:(?:@[A-Za-z0-9._-]+_)?(?:\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_UTC_|no_date_)(?:quote_)?(?:@[A-Za-z0-9._-]+_)?|\d{2}_(?:cover|asset)_)(\d{5,22})(?:_\d+)?$"
 )
 X_ARTICLE_DIR_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|no_date)_(\d{5,22})(?:_|$)")
 X_STATUS_URL_RE = re.compile(r"/status/(\d{5,22})\b")
 PIN_STEM_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}_|pin_|no_date_)(\d{5,22})(?:_\d{2})?$")
-PIXIV_STEM_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}_|no_date_)(\d{5,22})(?:_p\d+|_ugoira)?$")
-PIXIV_NOVEL_DIR_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|no_date)_(\d{5,22})(?:_|$)")
+PIXIV_STEM_RE = re.compile(r"^(?:.+_)?(?:\d{4}-\d{2}-\d{2}|no_date)_(\d{5,22})(?:_p\d+|_ugoira)?$")
+PIXIV_NOVEL_DIR_RE = re.compile(r"^(?:.+_)?(?:\d{4}-\d{2}-\d{2}|no_date)_(\d{5,22})(?:_|$)")
+PIXIV_NOVEL_URL_RE = re.compile(r"/novel/show\.php\?id=(\d+)")
 PIXIV_PROXY_HOSTS = {"i.pximg.net", "s.pximg.net"}
 DOWNLOADER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = DOWNLOADER_DIR.parent
@@ -246,12 +247,26 @@ def scan_local_archive(platform: str, username: str) -> dict[str, set]:
 
             if plat == "pixiv" and cur_dir.name == "novels":
                 for dname in dirnames:
-                    m = PIXIV_NOVEL_DIR_RE.match(dname)
-                    if m:
-                        nov_dir = cur_dir / dname
-                        if (nov_dir / "index.html").is_file() or (nov_dir / "novel.md").is_file():
-                            found_ids.add(m.group(1))
-                            found_ids.add(f"novel_{m.group(1)}")
+                    nov_dir = cur_dir / dname
+                    md_file = nov_dir / "novel.md"
+                    html_file = nov_dir / "index.html"
+                    if not (html_file.is_file() or md_file.is_file()):
+                        continue
+                    matched_nid = None
+                    if md_file.is_file():
+                        try:
+                            m_url = PIXIV_NOVEL_URL_RE.search(md_file.read_text(encoding="utf-8", errors="ignore"))
+                            if m_url:
+                                matched_nid = m_url.group(1)
+                        except Exception:
+                            pass
+                    if not matched_nid:
+                        m = PIXIV_NOVEL_DIR_RE.match(dname)
+                        if m:
+                            matched_nid = m.group(1)
+                    if matched_nid:
+                        found_ids.add(matched_nid)
+                        found_ids.add(f"novel_{matched_nid}")
 
             for fname in filenames:
                 fpath = cur_dir / fname

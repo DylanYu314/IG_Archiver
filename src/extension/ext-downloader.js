@@ -126,7 +126,7 @@
     return out;
   }
 
-  function resolveSubdir(platform, post, media, opts) {
+  function resolveSubdir(platform, post, media, opts, manifest = null) {
     if (platform === 'instagram') {
       if (!opts.split_folders) return '';
       const srcs = Array.isArray(post.sources) ? post.sources : [];
@@ -153,8 +153,11 @@
       if (!opts.split_folders) return '';
       if (media && media.from_quote) return 'quotes';
       const srcs = Array.isArray(post.sources) ? post.sources : [];
-      if (srcs.includes('likes')) return 'likes';
-      if (srcs.includes('bookmark')) return 'bookmarks';
+      if ((srcs.includes('like') || srcs.includes('likes')) && !srcs.includes('bookmark')) return 'likes';
+      if (srcs.includes('bookmark')) {
+        const col = post.collection_name || post.folder_name || '';
+        return col && col !== 'all_bookmarks' ? `bookmarks/${sanitizeSeg(col, 'all_bookmarks', 48)}` : 'bookmarks';
+      }
       const cat = String(post.category || 'post');
       if (cat === 'reply') return 'replies';
       if (cat === 'repost') return 'reposts';
@@ -175,19 +178,26 @@
     }
     if (platform === 'pixiv') {
       const cat = String(post.category || post.product_type || post.work_kind || 'illust').toLowerCase();
+      const exp = getExporters();
       if (cat === 'novel') {
-        const exp = getExporters();
         const dirName = exp && typeof exp.resolvePixivNovelDirName === 'function'
-          ? exp.resolvePixivNovelDirName(post)
+          ? exp.resolvePixivNovelDirName(post, manifest)
           : `${formatDate(post.taken_at)}_${String(post.shortcode || post.id || '').replace(/^novel_/, '')}`;
         return opts.split_folders ? `novels/${dirName}/assets` : `${dirName}/assets`;
       }
-      if (!opts.split_folders) return '';
+      const mangaSub =
+        cat === 'manga'
+          ? (exp && typeof exp.resolvePixivMangaDirName === 'function'
+              ? exp.resolvePixivMangaDirName(post, manifest)
+              : `${formatDate(post.taken_at)}_${String(post.shortcode || post.id || '')}`)
+          : '';
+      if (!opts.split_folders) return mangaSub;
       const kindDir =
-        cat === 'manga' ? 'manga' : cat === 'ugoira' || (media && media.type === 'ugoira') ? 'ugoira' : 'illustrations';
+        cat === 'manga' ? `manga/${mangaSub}` : cat === 'ugoira' || (media && media.type === 'ugoira') ? 'ugoira' : 'illustrations';
       const prefix = post.bookmark_private || post.is_private ? 'private/' : '';
       if (opts.group_by_tag && Array.isArray(post.bookmark_tags) && post.bookmark_tags.length > 0) {
-        return `${prefix}tagged/${sanitizeSeg(post.bookmark_tags[0], 'untagged', 40)}`;
+        const baseTagged = `${prefix}tagged/${sanitizeSeg(post.bookmark_tags[0], 'untagged', 40)}`;
+        return cat === 'manga' ? `${baseTagged}/${mangaSub}` : baseTagged;
       }
       return `${prefix}${kindDir}`;
     }
@@ -279,7 +289,7 @@
 
         if (!isIgMissingVideo && (!targetUrl || !/^https?:\/\//i.test(targetUrl))) continue;
 
-        const subdir = resolveSubdir(platform, post, m, opts);
+        const subdir = resolveSubdir(platform, post, m, opts, manifest);
         const isCompatJpg = platform === 'instagram' && mtype === 'image' && !!opts.compat_jpg;
         const defExt = mtype === 'video' ? '.mp4' : isPixivUgoira ? ugoiraPlannedExt : '.jpg';
         const ext = isIgMissingVideo
@@ -302,14 +312,33 @@
         } else if (isPixNovel) {
           baseName = m.role === 'cover' && i === 0 ? `00_cover_${postId.replace(/^novel_/, '')}` : `${String(i + 1).padStart(2, '0')}_asset_${postId.replace(/^novel_/, '')}`;
         } else if (platform === 'pixiv') {
-          baseName = isPixivUgoira ? `${dateStr}_${postId}_ugoira` : `${dateStr}_${postId}_p${i}`;
+          const pixPrefix =
+            expMod && typeof expMod.buildPixivWorkPrefix === 'function'
+              ? expMod.buildPixivWorkPrefix(post, manifest)
+              : `${dateStr}_${postId}`;
+          baseName = isPixivUgoira ? `${pixPrefix}_ugoira` : `${pixPrefix}_p${i}`;
         } else if (platform === 'pinterest') {
           const pinPrefix = typeof post.taken_at === 'number' && post.taken_at > 0 ? dateStr : 'pin';
           baseName = multi ? `${pinPrefix}_${postId}_${String(i + 1).padStart(2, '0')}` : `${pinPrefix}_${postId}`;
+        } else if (platform === 'x') {
+          const quoteTag = m.from_quote ? 'quote_' : '';
+          const srcs = Array.isArray(post.sources) ? post.sources : [];
+          const isCollection = srcs.includes('bookmark') || srcs.includes('like') || srcs.includes('saved');
+          const rawAuthor = m.from_quote ? (m.quoted_author || '') : (post.original_author || post.owner_username || '');
+          const cleanAuthor = rawAuthor ? sanitizeSeg(rawAuthor, '', 32) : '';
+          if (isCollection && cleanAuthor) {
+            baseName = `@${cleanAuthor}_${stamp}_${quoteTag}${postId}${multi ? `_${i + 1}` : ''}`;
+          } else {
+            const authorTag = cleanAuthor ? `@${cleanAuthor}_` : '';
+            baseName = `${stamp}_${quoteTag}${authorTag}${postId}${multi ? `_${i + 1}` : ''}`;
+          }
         } else {
           const quoteTag = m.from_quote ? 'quote_' : '';
-          const authorTag = post.owner_username && (post.sources || []).includes('saved') ? `@${sanitizeSeg(post.owner_username, 'u', 32)}_` : '';
-          baseName = `${stamp}_${quoteTag}${authorTag}${postId}${multi ? `_${i + 1}` : ''}`;
+          const isSaved = (post.sources || []).includes('saved');
+          const cleanAuthor = post.owner_username && isSaved ? sanitizeSeg(post.owner_username, '', 32) : '';
+          baseName = cleanAuthor
+            ? `@${cleanAuthor}_${stamp}_${quoteTag}${postId}${multi ? `_${i + 1}` : ''}`
+            : `${stamp}_${quoteTag}${postId}${multi ? `_${i + 1}` : ''}`;
         }
 
         const fileNameOnly = `${baseName}${ext}`;

@@ -35,27 +35,3 @@ jobs:
 
       - name: Run full automated test suite
         run: python -m unittest discover -s tests -p "test_*.py" -v
-
-  check-desktop-rust:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Linux WebView2/GTK dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Create placeholder sidecar for cargo check
-        run: |
-          mkdir -p desktop/src-tauri/binaries
-          TRIPLE=$(rustc -vV | awk '/host:/ {print $2}')
-          touch "desktop/src-tauri/binaries/media-manifest-hub-sidecar-${TRIPLE}"
-          chmod +x "desktop/src-tauri/binaries/media-manifest-hub-sidecar-${TRIPLE}"
-
-      - name: Cargo check Tauri desktop shell
-        working-directory: desktop/src-tauri
-        run: cargo check

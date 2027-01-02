@@ -13,7 +13,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXT_ICONS_DIR = REPO_ROOT / "src" / "extension" / "icons"
-TAURI_ICONS_DIR = REPO_ROOT / "desktop" / "src-tauri" / "icons"
 
 
 def _png_chunk(tag: bytes, data: bytes) -> bytes:
@@ -142,19 +141,6 @@ def render_icon(size: int) -> bytes:
     return encode_png(size, size, rows)
 
 
-def encode_ico(png_entries: list[tuple[int, bytes]]) -> bytes:
-    header = struct.pack("<HHH", 0, 1, len(png_entries))
-    offset = 6 + 16 * len(png_entries)
-    dirs = bytearray()
-    body = bytearray()
-    for sz, png_bytes in png_entries:
-        dim = 0 if sz >= 256 else sz
-        dirs.extend(struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(png_bytes), offset))
-        body.extend(png_bytes)
-        offset += len(png_bytes)
-    return header + bytes(dirs) + bytes(body)
-
-
 SVG_SOURCE = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
@@ -181,7 +167,6 @@ SVG_SOURCE = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" wi
 
 def main() -> None:
     EXT_ICONS_DIR.mkdir(parents=True, exist_ok=True)
-    TAURI_ICONS_DIR.mkdir(parents=True, exist_ok=True)
 
     (EXT_ICONS_DIR / "icon.svg").write_text(SVG_SOURCE, encoding="utf-8")
 
@@ -192,16 +177,7 @@ def main() -> None:
     for sz in (16, 32, 48, 128):
         (EXT_ICONS_DIR / f"icon-{sz}.png").write_bytes(rendered[sz])
 
-    # Tauri standard icon filenames
-    (TAURI_ICONS_DIR / "32x32.png").write_bytes(rendered[32])
-    (TAURI_ICONS_DIR / "128x128.png").write_bytes(rendered[128])
-    (TAURI_ICONS_DIR / "128x128@2x.png").write_bytes(rendered[256])
-    (TAURI_ICONS_DIR / "icon.png").write_bytes(rendered[256])
-    (TAURI_ICONS_DIR / "icon.ico").write_bytes(
-        encode_ico([(16, rendered[16]), (32, rendered[32]), (48, rendered[48]), (256, rendered[256])])
-    )
     print(f"[icons] Generated extension icons -> {EXT_ICONS_DIR}")
-    print(f"[icons] Generated Tauri icons -> {TAURI_ICONS_DIR}")
 
 
 if __name__ == "__main__":

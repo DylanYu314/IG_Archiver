@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "Media Manifest Hub",
+    "description": "Extension name shown in browser and store listing"
+  },
+  "extShortName": {
+    "message": "Manifest Hub",
+    "description": "Short extension name"
+  },
+  "extDesc": {
+    "message": "100% ローカル優先のメディアマニフェスト収集・ビジュアルピッカー＆アーカイブツール。フォルダ自動整理と差分保存に対応。",
+    "description": "Short summary description (max 132 characters)"
+  }
+}

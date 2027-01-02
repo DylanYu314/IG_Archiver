@@ -72,11 +72,51 @@
     return `${dateStr}_${code}_${sanitizeSegment(title, 'article', 48)}`;
   }
 
-  function resolvePixivNovelDirName(p) {
+  function isPixivBookmarksManifest(manifest) {
+    const mode = String(manifest?.archive_mode || '').toLowerCase();
+    const user = String(manifest?.username || '').toLowerCase();
+    return mode === 'bookmarks' || user.startsWith('bookmarks_');
+  }
+
+  function buildPixivWorkPrefix(p, manifest) {
+    const wid = getPostId(p);
+    const dateStr = formatUtcDate(p?.taken_at);
+    if (!isPixivBookmarksManifest(manifest)) {
+      return `${dateStr}_${wid}`;
+    }
+    const authorId = String(p?.author_id || '').replace(/\D+/g, '').trim();
+    const rawAuthor = String(p?.original_author || p?.owner_username || '').trim();
+    const authorSlug = rawAuthor ? sanitizeSegment(rawAuthor, '', 32) : '';
+    const parts = [];
+    if (authorId) parts.push(authorId);
+    if (authorSlug) parts.push(authorSlug);
+    parts.push(dateStr, wid);
+    return parts.join('_');
+  }
+
+  function resolvePixivMangaDirName(p, manifest) {
+    const prefix = buildPixivWorkPrefix(p, manifest);
+    const rawTitle = String(p?.title || '').trim();
+    const titleSlug = rawTitle ? sanitizeSegment(rawTitle, '', 36) : '';
+    return titleSlug ? `${prefix}_${titleSlug}` : prefix;
+  }
+
+  function resolvePixivNovelDirName(p, manifest) {
     const rawId = getPostId(p).replace(/^novel_/, '');
     const dateStr = formatUtcDate(p?.taken_at);
     const title = String(p?.title || `Novel ${rawId}`).trim();
-    return `${dateStr}_${rawId}_${sanitizeSegment(title, 'novel', 48)}`;
+    let prefix = `${dateStr}_${rawId}`;
+    if (isPixivBookmarksManifest(manifest)) {
+      const authorId = String(p?.author_id || '').replace(/\D+/g, '').trim();
+      const rawAuthor = String(p?.original_author || p?.owner_username || '').trim();
+      const authorSlug = rawAuthor ? sanitizeSegment(rawAuthor, '', 32) : '';
+      const parts = [];
+      if (authorId) parts.push(authorId);
+      if (authorSlug) parts.push(authorSlug);
+      parts.push(dateStr, rawId);
+      prefix = parts.join('_');
+    }
+    return `${prefix}_${sanitizeSegment(title, 'novel', 48)}`;
   }
 
   function relPathBetween(fromDir, targetRelPath) {
@@ -720,7 +760,7 @@ document.getElementById('catFlt').onchange=render;document.getElementById('month
       const btags = Array.isArray(p.bookmark_tags) ? p.bookmark_tags.map(String).filter(Boolean) : [];
       const desc = String(p.caption || p.text || '').trim();
       const seriesTitle = String(p.series_title || '').trim();
-      const dirName = resolvePixivNovelDirName(p);
+      const dirName = resolvePixivNovelDirName(p, manifest);
       const baseDir = opts.split_folders ? `novels/${dirName}` : dirName;
       const bodyRaw = String(p.novel_content || p.novel_text || p.text || p.caption || '');
       const nFiles = fileMap.get(code) || [];
@@ -1393,6 +1433,9 @@ document.getElementById('catFlt').onchange=render;document.getElementById('month
     formatUtcStamp,
     isXArticlePost,
     resolveXArticleDirName,
+    isPixivBookmarksManifest,
+    buildPixivWorkPrefix,
+    resolvePixivMangaDirName,
     resolvePixivNovelDirName,
     mergeArchiveIndex,
     buildIgExports,

@@ -77,7 +77,11 @@ I18N = {
         "timeline_saved": "[时间线归档] 已写入 {files}（共 {n} 帖）",
         "failed_header": "\n失败清单：",
         "failed_more": "  ... 以及另外 {n} 条",
-        "summary": "\n全部汇总 | 新下载 {ok} / 本地已有跳过 {skip} / 失败 {err} | 长文归档 {arts} 篇",
+        "cross_folder_header": "\n[跨夹重合标记] 以下 {n} 个文件已按当前目录保留并下载（同时保留了其他子目录中的原有副本，未做删除）：",
+        "cross_folder_more": "  ... 以及另外 {n} 个重合文件",
+        "cross_folder_hint": "（含跨夹重下 {n}）",
+        "err_403_hint": "（可能是原帖/媒体已被删除、版权下架或账号受限）",
+        "summary": "\n全部汇总 | 新下载 {ok} / 本地已有跳过 {skip} / 失败 {err} | 长文归档 {arts} 篇{cf}",
     },
     "en": {
         "desc": "X / Twitter local downloader & rich archiver (multi-res media, Markdown & offline HTML reader)",
@@ -110,7 +114,11 @@ I18N = {
         "timeline_saved": "[Timeline] Wrote {files} ({n} posts)",
         "failed_header": "\nFailed items:",
         "failed_more": "  ... and {n} more",
-        "summary": "\nSummary | Downloaded {ok} / Skipped (on disk) {skip} / Failed {err} | Articles archived: {arts}",
+        "cross_folder_header": "\n[Cross-Folder Overlap] Downloaded {n} file(s) into current target folder (existing copies in other subfolders preserved):",
+        "cross_folder_more": "  ... and {n} more overlapping file(s)",
+        "cross_folder_hint": " (cross-folder copies: {n})",
+        "err_403_hint": " (post/media may have been deleted or restricted)",
+        "summary": "\nSummary | Downloaded {ok} / Skipped (on disk) {skip} / Failed {err} | Articles archived: {arts}{cf}",
     },
 }
 
@@ -300,14 +308,34 @@ def parse_retry_after(header_val):
         return None
 
 
-def find_existing_media(out_dir: Path, base_name: str, media_type: str) -> Path | None:
+def _x_legacy_alt_names(base_name: str) -> list[str]:
+    m = re.match(
+        r"^(@[A-Za-z0-9._-]+)_(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_UTC|no_date)_(quote_)?(.+)$",
+        base_name,
+    )
+    if not m:
+        return []
+    at_author, dt_part, quote_part, rest = m.group(1), m.group(2), m.group(3) or "", m.group(4)
+    return [f"{dt_part}_{quote_part}{at_author}_{rest}"]
+
+
+def find_existing_media(out_dir: Path, base_name: str | list[str], media_type: str) -> Path | None:
     if not out_dir.exists():
         return None
     exts = VIDEO_EXTS if media_type == "video" else IMAGE_EXTS
-    for ext in exts:
-        p = out_dir / f"{base_name}{ext}"
-        if p.is_file() and p.stat().st_size > 0:
-            return p
+    names = [base_name] if isinstance(base_name, str) else list(base_name)
+    candidates: list[str] = []
+    for n in names:
+        if n and n not in candidates:
+            candidates.append(n)
+        for alt in _x_legacy_alt_names(n):
+            if alt not in candidates:
+                candidates.append(alt)
+    for cand_name in candidates:
+        for ext in exts:
+            p = out_dir / f"{cand_name}{ext}"
+            if p.is_file() and p.stat().st_size > 0:
+                return p
     return None
 
 
@@ -359,14 +387,19 @@ def build_media_base_name(post: dict, idx: int, total: int, is_article: bool, it
             return f"00_cover_{pid}"
         return f"{idx:02d}_asset_{pid}"
     stem = format_date_prefix(post.get("taken_at"), pid)
+    sources = post.get("sources") or ["post"]
+    is_collection = any(s in sources for s in ("bookmark", "like", "saved"))
+    suffix = f"_{idx}" if total > 1 else ""
     if item and item.get("from_quote"):
         q_author = sanitize_username(str(item.get("quoted_author") or ""), "")
+        if is_collection and q_author:
+            return f"@{q_author}_{stem}_quote_{pid}{suffix}"
         q_tag = f"quote_@{q_author}_" if q_author else "quote_"
-        suffix = f"_{idx}" if total > 1 else ""
         return f"{stem}_{q_tag}{pid}{suffix}"
     author = sanitize_username(str(post.get("original_author") or post.get("owner_username") or ""), "")
+    if is_collection and author:
+        return f"@{author}_{stem}_{pid}{suffix}"
     tag = f"@{author}_" if author else ""
-    suffix = f"_{idx}" if total > 1 else ""
     return f"{stem}_{tag}{pid}{suffix}"
 
 
@@ -1579,10 +1612,23 @@ def main():
         return
 
     out_root.mkdir(parents=True, exist_ok=True)
+    existing_by_code: dict[str, set[str]] = {}
+    media_exts = set(IMAGE_EXTS) | set(VIDEO_EXTS)
+    code_re = re.compile(r"_(\d{6,})(?:_\d+)?$")
+    for fpath in out_root.rglob("*"):
+        if not fpath.is_file() or fpath.suffix.lower() not in media_exts:
+            continue
+        m_id = code_re.search(fpath.stem)
+        if not m_id:
+            continue
+        rel_dir = fpath.parent.relative_to(out_root).as_posix()
+        existing_by_code.setdefault(m_id.group(1), set()).add(rel_dir)
+
     d_ok = d_skip = d_err = 0
     failed_items: list[str] = []
     failed_codes: list[str] = []
     error_tags: set[str] = set()
+    cross_folder_notes: list[str] = []
 
     if direct_tasks:
         print(msg["cdn_start"].format(w=args.workers), flush=True)
@@ -1593,14 +1639,20 @@ def main():
                 if status == "ok":
                     d_ok += 1
                     print(msg["cdn_ok"].format(name=res_obj.name), flush=True)
+                    cur_rel_dir = res_obj.parent.relative_to(out_root).as_posix()
+                    other_dirs = sorted(d for d in existing_by_code.get(code, set()) if d != cur_rel_dir)
+                    if other_dirs:
+                        rel_file = res_obj.relative_to(out_root).as_posix()
+                        cross_folder_notes.append(f"{rel_file}  <--  {', '.join(other_dirs)}")
                 elif status == "skip":
                     d_skip += 1
                 else:
                     d_err += 1
-                    failed_items.append(f"{res_obj} -> {err_msg}")
+                    em = (err_msg or "").lower()
+                    hint_suffix = msg["err_403_hint"] if ("403" in em or "410" in em) else ""
+                    failed_items.append(f"{res_obj} -> {err_msg}{hint_suffix}")
                     if code not in failed_codes:
                         failed_codes.append(code)
-                    em = (err_msg or "").lower()
                     if "403" in em or "410" in em:
                         error_tags.add("url_expired")
                     elif "429" in em:
@@ -1642,6 +1694,13 @@ def main():
             flush=True,
         )
 
+    if cross_folder_notes:
+        print(msg["cross_folder_header"].format(n=len(cross_folder_notes)), flush=True)
+        for note in cross_folder_notes[:20]:
+            print(f"  - {note}", flush=True)
+        if len(cross_folder_notes) > 20:
+            print(msg["cross_folder_more"].format(n=len(cross_folder_notes) - 20), flush=True)
+
     if failed_items:
         print(msg["failed_header"], flush=True)
         for fi in failed_items[:20]:
@@ -1652,8 +1711,9 @@ def main():
     tot_ok = d_ok + y_ok
     tot_skip = d_skip + y_skip
     tot_err = d_err + y_err
+    cf_text = msg["cross_folder_hint"].format(n=len(cross_folder_notes)) if cross_folder_notes else ""
     print(
-        msg["summary"].format(ok=tot_ok, skip=tot_skip, err=tot_err, arts=len(article_dirs)),
+        msg["summary"].format(ok=tot_ok, skip=tot_skip, err=tot_err, arts=len(article_dirs), cf=cf_text),
         flush=True,
     )
 
@@ -1666,6 +1726,7 @@ def main():
             "remaining": 0,
             "total": tot_ok + tot_skip + tot_err,
             "articles_archived": len(article_dirs),
+            "cross_folder_copies": len(cross_folder_notes),
             "failed_codes": failed_codes,
             "error_tags": sorted(error_tags),
         }

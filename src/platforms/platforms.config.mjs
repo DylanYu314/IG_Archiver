@@ -1,5 +1,5 @@
 // Canonical platform registry for single-source builds (Userscripts + MV3 Extensions)
-export const EXTENSION_VERSION = '4.0.0';
+export const EXTENSION_VERSION = '4.0.1';
 
 export const HUB_HOST_PERMISSION = 'http://127.0.0.1:18765/*';
 

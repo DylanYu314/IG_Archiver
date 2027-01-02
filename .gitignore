@@ -24,13 +24,9 @@ Thumbs.db
 *.webp
 *.mp4
 !src/extension/icons/*.png
-!desktop/src-tauri/icons/*.png
 
 AGENT.md
 private_creator_exporter/
 
-# M4 build outputs & desktop artifacts
+# M4 build outputs
 dist/
-desktop/src-tauri/target/
-desktop/src-tauri/binaries/
-desktop/sidecar-build/

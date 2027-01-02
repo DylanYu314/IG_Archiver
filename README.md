@@ -2,17 +2,19 @@
 
 # 📦 Media Manifest Hub
 
-**Local-first social media archiving for Instagram, X / Twitter, Pinterest & Pixiv: capture in your real browser (MV3 Extension or Tampermonkey) → pick visually in a local Control Hub / Tauri Desktop App → archive in full quality.**
+**Local-first social media archiving for Instagram, X / Twitter, Pinterest & Pixiv: capture in your real browser (MV3 Extension or Tampermonkey) → pick visually in the built-in Picker or Local Control Hub → archive in full quality.**
 
 ![Bilingual](https://img.shields.io/badge/UI-EN%20%7C%20中文-blue?style=flat-square)
 ![Local First](https://img.shields.io/badge/Privacy-100%25%20Local-success?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Zero Deps](https://img.shields.io/badge/Hub%20Server-Zero%20Dependencies-orange?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Author-FF5E5B?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/dlany)
+[![Afdian](https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-Support%20(Afdian)-946ce6?style=flat-square)](https://afdian.com/a/dlany)
 
 *No cookies uploaded. No third-party servers. Full **English / 中文** support across the entire workflow.*
 
-[Roadmap](ROADMAP.md) • [How It Works](#-how-it-works) • [One-Time Setup](#-one-time-setup) • [Quick Start (Control Hub)](#-quick-start-local-control-hub) • [Offline CLI Mode](#-offline-cli-mode) • [Troubleshooting](#-troubleshooting--faq)
+[Roadmap](ROADMAP.md) • [How It Works](#-how-it-works) • [One-Time Setup](#-one-time-setup) • [Quick Start (Control Hub)](#-quick-start-local-control-hub) • [Offline CLI Mode](#-offline-cli-mode) • [Support Author](#-support-the-author) • [Troubleshooting](#-troubleshooting--faq)
 
 </div>
 
@@ -41,9 +43,8 @@ Instead of sending links or cookies to a third-party website (or logging into an
 | **`userscript/pinterest-archiver.user.js`** | Pinterest `Current Board` (strictly isolated per board) & `Profile` (`Unorganized/All Pins`, `All Boards`, `Created`) + opt-in incremental mode (`v1.2.0`) | Desktop browser + Tampermonkey |
 | **`userscript/pixiv-archiver.user.js`** | Pixiv `Artist Works` & `Bookmarks` (`Illust / Manga / Ugoira / Novel / Collections`, Public & Private, Bookmark Tags, Deleted/Masked tracking, Incremental mode) (`v1.0.0`) | Desktop browser + Tampermonkey |
 | **`downloader/serve.py`** | Local-only (`127.0.0.1:18765`) multi-platform Hub server (`v3.5`, stdlib only, `--data-dir`, managed `yt-dlp`/`ffmpeg` installer, disk-ID scanner & Pixiv Referer proxy) | Python 3.10+ |
-| **`src/extension/` + `scripts/build.mjs`** | Single-source MV3 browser extension builder (Chromium & Firefox) + standalone userscript generator (`dist/extension-{chromium,firefox}/`) | Node.js 20+ (build only, 0 npm deps) |
-| **`desktop/` + `downloader/hub_sidecar.py`** | Tauri v2 desktop wrapper (system tray, single-instance, custom archive folder, instant extension focus) + PyInstaller sidecar builder | Rust + Tauri v2 (or GitHub Releases) |
-| **`picker/index.html`** | Multi-platform Control Hub UI (also works offline via file drag-and-drop) | Any modern browser |
+| **`src/extension/` + `scripts/build.mjs`** | Single-source MV3 browser extension builder (Chrome / Chromium & Firefox, with `_locales/` i18n pack) + standalone userscript generator (`dist/extension-{chromium,firefox}/`) | Node.js 20+ (build only, 0 npm deps) |
+| **`picker/index.html`** | Multi-platform Control Hub UI (also bundled into the extension & usable offline via file drag-and-drop) | Any modern browser |
 | **`downloader/ig_download.py`** | Instagram concurrent CDN + `yt-dlp`/`ffmpeg` engine + `captions.md` (`downloader/IG/<user>/`) | Python 3.10+ (`yt-dlp` & `ffmpeg` for 1080p HD) |
 | **`downloader/x_download.py`** | X / Twitter multi-res media + `timeline.md` + Grid/Timeline offline `timeline.html` + X Articles reader (`downloader/X/<user>/`) | Python 3.10+ (optional `yt-dlp` for livestreams) |
 | **`downloader/pinterest_download.py`** | Pinterest `originals` HD images + video pins + per-board sorting + `pins.md` index (`downloader/Pinterest/<user>/`) | Python 3.10+ (optional `yt-dlp` for HLS video pins) |
@@ -53,15 +54,14 @@ Instead of sending links or cookies to a third-party website (or logging into an
 
 ## 🛠️ One-Time Setup
 
-### Three Ways to Use Media Manifest Hub
+### Two Ways to Use Media Manifest Hub
 
 | Mode | Best For | Requirements | Highlights |
 | :--- | :--- | :--- | :--- |
-| **1. Pure MV3 Browser Extension** *(Standalone Ready — see [docs/M4_PLAN.md](docs/M4_PLAN.md))* | **Everyday users** | Browser extension only (zero `start.bat`, zero Python, zero desktop app) | Built-in Picker, native browser multi-folder downloads, Pixiv zero-proxy preview/originals, pure-JS Markdown/HTML exports; auto-upgrades when Desktop App is detected |
-| **2. Tauri Desktop App + MV3 Extension** | **Power users** | One-click OS installer (`desktop/` / GitHub Releases) | Zero terminal window, system-tray background downloads, in-app `yt-dlp` (1080p Reels/live) & `ffmpeg` (Pixiv Ugoira→MP4), custom archive folder |
-| **3. `start.bat` / `start.sh` + Tampermonkey** | **Developers** | Python 3.10+ & Tampermonkey | Original local workflow preserved 100% with full CLI & live terminal logs |
+| **1. Pure MV3 Browser Extension** *(Standalone Ready — see [docs/M4_PLAN.md](docs/M4_PLAN.md))* | **Everyday users** *(zero setup)* | Browser extension only (zero `start.bat`, zero Python) | Built-in Picker, zero-popup local folder downloads (including multi-level folders), Pixiv zero-proxy preview/originals + WebCodecs Ugoira→MP4, pure-JS Markdown/HTML exports; auto-upgrades when local `start.bat` is running |
+| **2. `start.bat` / `start.sh` + Tampermonkey *(or Extension + `start.bat`)*** | **Power users & Developers** | Python 3.10+ (+ optional `yt-dlp` & `ffmpeg`) | Full local workflow with `yt-dlp` (1080p Reels/live) & `ffmpeg` (Pixiv Ugoira→MP4/GIF), custom `--data-dir`, disk-truth incremental scanning, and live terminal logs |
 
-### Option A (M4): MV3 Browser Extension (Zero Tampermonkey)
+### Option A (Recommended for Everyday Users): MV3 Browser Extension (Zero Tampermonkey)
 
 Build locally with zero npm dependencies (or download the pre-built `.zip` / `.xpi` from GitHub Releases):
 
@@ -305,6 +305,15 @@ IG_Archiver/
 ├── ROADMAP.md                       # Milestone plan (M0 → M4)
 └── LICENSE                          # MIT
 ```
+
+---
+
+## ☕ Support the Author
+
+Media Manifest Hub is 100% free, local-first, and open-source (MIT License). If it saves you time or preserves archives you care about, consider buying me a coffee!
+
+- **Ko-fi (International):** [https://ko-fi.com/dlany](https://ko-fi.com/dlany)
+- **爱发电 Afdian (国内支持):** [https://afdian.com/a/dlany](https://afdian.com/a/dlany)
 
 ---
 

@@ -225,14 +225,30 @@ def parse_retry_after(header_val):
         return None
 
 
+def _ig_legacy_alt_names(base_name: str) -> list[str]:
+    m_dated = re.match(
+        r"^(@[A-Za-z0-9._-]+)_(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_UTC)_(.+)$",
+        base_name,
+    )
+    if m_dated:
+        return [f"{m_dated.group(2)}_{m_dated.group(1)}_{m_dated.group(3)}"]
+    m_nodate = re.match(r"^(@[A-Za-z0-9._-]+)_no_date_(.+)$", base_name)
+    if m_nodate:
+        author, rest = m_nodate.group(1), m_nodate.group(2)
+        return [f"no_date_{rest}_{author}_{rest}", f"no_date_{author}_{rest}"]
+    return []
+
+
 def find_existing_media(out_dir: Path, base_name: str, media_type: str):
     if not out_dir.exists():
         return None
     exts = VIDEO_EXTS if media_type == "video" else IMAGE_EXTS
-    for ext in exts:
-        p = out_dir / f"{base_name}{ext}"
-        if p.is_file() and p.stat().st_size > 0:
-            return p
+    candidates = [base_name, *_ig_legacy_alt_names(base_name)]
+    for cand_name in candidates:
+        for ext in exts:
+            p = out_dir / f"{cand_name}{ext}"
+            if p.is_file() and p.stat().st_size > 0:
+                return p
     return None
 
 
@@ -401,9 +417,9 @@ def build_tasks(
         )
         owner_tag = sanitize_owner_tag(owner_username)
         if is_saved_only and owner_tag:
-            stem = f"{base_stem}_@{owner_tag}_{code}"
+            stem = f"@{owner_tag}_{base_stem}" if base_stem == f"no_date_{code}" else f"@{owner_tag}_{base_stem}_{code}"
         elif is_saved_only:
-            stem = f"{base_stem}_{code}"
+            stem = base_stem if base_stem == f"no_date_{code}" else f"{base_stem}_{code}"
         else:
             stem = base_stem
         media_list = post.get("media") or []
@@ -568,7 +584,7 @@ def run_ytdlp_reels(reel_items, args, msg):
 
         before_files = snapshot_video_files(out_dir)
         out_tpl = (
-            f"%(upload_date)s_@{owner_tag}_%(id)s.%(ext)s"
+            f"@{owner_tag}_%(upload_date)s_%(id)s.%(ext)s"
             if owner_tag
             else "%(upload_date)s_%(id)s.%(ext)s"
         )
@@ -791,9 +807,9 @@ def export_captions_markdown(
         )
         owner_tag = sanitize_owner_tag(owner_username)
         if is_saved_only and owner_tag:
-            stem = f"{base_stem}_@{owner_tag}_{code}"
+            stem = f"@{owner_tag}_{base_stem}" if base_stem == f"no_date_{code}" else f"@{owner_tag}_{base_stem}_{code}"
         elif is_saved_only:
-            stem = f"{base_stem}_{code}"
+            stem = base_stem if base_stem == f"no_date_{code}" else f"{base_stem}_{code}"
         else:
             stem = base_stem
 

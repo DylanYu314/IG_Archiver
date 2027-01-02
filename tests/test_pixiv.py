@@ -376,7 +376,9 @@ class TestPixivDownloaderAndServeE2E(unittest.TestCase):
                     "id": "116024336",
                     "category": "illust",
                     "taken_at": 1707830000,
+                    "author_id": "778899",
                     "owner_username": "寒襟",
+                    "original_author": "寒襟",
                     "title": "Snowy Shrine",
                     "tags": ["風景", "雪"],
                     "bookmark_tags": ["Wallpaper"],
@@ -390,7 +392,9 @@ class TestPixivDownloaderAndServeE2E(unittest.TestCase):
                     "id": "93980169",
                     "category": "manga",
                     "taken_at": 1636275394,
+                    "author_id": "112233",
                     "owner_username": "むかきん",
+                    "original_author": "むかきん",
                     "title": "Comic 2p",
                     "tags": ["漫画"],
                     "bookmark_private": False,
@@ -406,7 +410,9 @@ class TestPixivDownloaderAndServeE2E(unittest.TestCase):
                     "id": "88565879",
                     "category": "ugoira",
                     "taken_at": 1616208946,
+                    "author_id": "445566",
                     "owner_username": "anim",
+                    "original_author": "anim",
                     "title": "Odd-Dim Ugoira",
                     "tags": ["うごイラ"],
                     "bookmark_private": False,
@@ -431,7 +437,9 @@ class TestPixivDownloaderAndServeE2E(unittest.TestCase):
                     "work_kind": "novel",
                     "category": "novel",
                     "taken_at": 1700000000,
+                    "author_id": "556677",
                     "owner_username": "storyteller",
+                    "original_author": "storyteller",
                     "title": "Starlight",
                     "caption": "Intro",
                     "novel_content": "[chapter:Part 1]\nHello [rb:星 > ほし]\n[uploadedimage:777]\n[newpage]\nEnd.",
@@ -499,21 +507,32 @@ class TestPixivDownloaderAndServeE2E(unittest.TestCase):
         self.assertEqual(s1["deleted_works"], 1)
         self.assertTrue(len(SEEN_REFERERS) >= 6 and all("pixiv.net" in r for r in SEEN_REFERERS))
 
-        self.assertEqual(len(list((out_dir / "illustrations").glob("*.png"))), 1)
-        self.assertEqual(len(list((out_dir / "manga").glob("*.png"))), 2)
+        ill_files = list((out_dir / "illustrations").glob("*.png"))
+        self.assertEqual(len(ill_files), 1)
+        self.assertTrue(ill_files[0].name.startswith("778899_寒襟_2024-02-13_116024336"), ill_files[0].name)
 
-        # Ugoira must be .mp4 if ffmpeg is installed, or .zip fallback
+        # Manga works must be grouped inside a dedicated per-work subfolder with author_id_author_date_pid
+        manga_dirs = [p for p in (out_dir / "manga").iterdir() if p.is_dir()]
+        self.assertEqual(len(manga_dirs), 1, list((out_dir / "manga").iterdir()))
+        self.assertTrue(manga_dirs[0].name.startswith("112233_むかきん_2021-11-07_93980169"), manga_dirs[0].name)
+        manga_pages = sorted(manga_dirs[0].glob("*.png"))
+        self.assertEqual(len(manga_pages), 2)
+        self.assertTrue(all(f.name.startswith("112233_むかきん_2021-11-07_93980169_p") for f in manga_pages))
+
+        # Ugoira must be .mp4 if ffmpeg is installed, or .zip fallback (with author prefix in bookmarks)
         has_ffmpeg = shutil.which("ffmpeg") is not None
         if has_ffmpeg:
             mp4s = list((out_dir / "ugoira").glob("*_ugoira.mp4"))
             self.assertEqual(len(mp4s), 1, f"Expected MP4 ugoira, got: {list((out_dir / 'ugoira').iterdir())}")
             self.assertGreater(mp4s[0].stat().st_size, 0)
+            self.assertTrue(mp4s[0].name.startswith("445566_anim_"), mp4s[0].name)
         else:
             self.assertEqual(len(list((out_dir / "ugoira").glob("*_ugoira.zip"))), 1)
 
         # Novel offline reader & markup rendering
         novel_dirs = list((out_dir / "novels").iterdir())
         self.assertEqual(len(novel_dirs), 1)
+        self.assertTrue(novel_dirs[0].name.startswith("556677_storyteller_"), novel_dirs[0].name)
         nov_md = (novel_dirs[0] / "novel.md").read_text(encoding="utf-8")
         nov_html = (novel_dirs[0] / "index.html").read_text(encoding="utf-8")
         self.assertIn("## Part 1", nov_md)
@@ -756,6 +775,144 @@ console.log('PIXIV_HUB_OK');
             run = subprocess.run([node, str(harness)], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, f"Pixiv Hub test failed:\nSTDOUT: {run.stdout}\nSTDERR: {run.stderr}")
             self.assertIn("PIXIV_HUB_OK", run.stdout)
+
+
+class TestPixivAuthorFirstAndMangaSubfolder(unittest.TestCase):
+    def setUp(self):
+        self.tmp_dir = Path(tempfile.mkdtemp(prefix="pixiv_naming_"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def test_legacy_file_dedup_and_extension_manga_subfolder_plan(self):
+        # 1. Legacy bookmark file (date_pid.png without author) is still recognized by pixiv_download & serve.py
+        out_dir = self.tmp_dir / "bookmarks_legacy_mix"
+        ill_dir = out_dir / "illustrations"
+        ill_dir.mkdir(parents=True)
+        (ill_dir / "2024-02-13_116024336.png").write_bytes(make_solid_png(1, 1, (255, 0, 0)))
+        mf = self.tmp_dir / "mf_mix.json"
+        mf.write_text(
+            json.dumps(
+                {
+                    "schema_version": 3,
+                    "platform": "pixiv",
+                    "username": "bookmarks_legacy_mix",
+                    "archive_mode": "bookmarks",
+                    "posts": [
+                        {
+                            "shortcode": "116024336",
+                            "id": "116024336",
+                            "category": "illust",
+                            "taken_at": 1707830000,
+                            "author_id": "778899",
+                            "original_author": "寒襟",
+                            "selected": True,
+                            "media": [{"type": "image", "url": "https://i.pximg.net/legacy_skip.png", "selected": True}],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        r = subprocess.run(
+            [
+                sys.executable,
+                str(DOWNLOADER_DIR / "pixiv_download.py"),
+                str(mf),
+                "--out-dir",
+                str(out_dir),
+                "--split-folders",
+                "--lang",
+                "en",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = parse_hub_summary(r.stdout)
+        self.assertEqual(s["downloaded"], 0)
+        self.assertEqual(s["skipped"], 1)
+
+        # 2. serve.py recognizes both legacy and <author_id>_<author>_<date>_<pid> stems
+        manga_sub = out_dir / "manga" / "112233_むかきん_2021-11-07_93980169_Comic"
+        manga_sub.mkdir(parents=True)
+        (manga_sub / "112233_むかきん_2021-11-07_93980169_p00.png").write_bytes(make_solid_png(1, 1, (0, 255, 0)))
+        nov_sub = out_dir / "novels" / "556677_storyteller_2023-11-14_22334455_My_123456_Story"
+        nov_sub.mkdir(parents=True)
+        (nov_sub / "novel.md").write_text("- **Pixiv**: https://www.pixiv.net/novel/show.php?id=22334455\n", encoding="utf-8")
+
+        orig_root = serve.DOWNLOADER_DIR
+        try:
+            serve.DOWNLOADER_DIR = self.tmp_dir
+            (self.tmp_dir / "Pixiv").mkdir(exist_ok=True)
+            target_root = self.tmp_dir / "Pixiv" / "bookmarks_legacy_mix"
+            shutil.copytree(out_dir, target_root)
+            found = serve.scan_local_archive_ids("pixiv", "bookmarks_legacy_mix")
+            self.assertIn("116024336", found)
+            self.assertIn("93980169", found)
+            self.assertIn("22334455", found)
+        finally:
+            serve.DOWNLOADER_DIR = orig_root
+
+        # 3. Extension ext-downloader.js + ext-exporters.js matches exact bookmark naming & Manga subfolder
+        node = shutil.which("node")
+        if node:
+            js = f"""
+const fs = require('fs');
+const vm = require('vm');
+const ctx = {{ console, URL }};
+ctx.globalThis = ctx;
+ctx.window = ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync({json.dumps(str(REPO_ROOT / "src" / "extension" / "ext-exporters.js"))}, 'utf8'), ctx);
+vm.runInContext(fs.readFileSync({json.dumps(str(REPO_ROOT / "src" / "extension" / "ext-downloader.js"))}, 'utf8'), ctx);
+
+const bmManifest = {{
+  schema_version: 3,
+  platform: 'pixiv',
+  username: 'bookmarks_36017310',
+  archive_mode: 'bookmarks',
+  posts: [
+    {{
+      id: '93980169',
+      shortcode: '93980169',
+      category: 'manga',
+      title: 'Comic Vol 1',
+      taken_at: 1636275394,
+      author_id: '112233',
+      original_author: 'むかきん',
+      selected: true,
+      media: [
+        {{ type: 'image', url: 'https://i.pximg.net/p0.png', selected: true }},
+        {{ type: 'image', url: 'https://i.pximg.net/p1.png', selected: true }},
+      ],
+    }},
+    {{
+      id: '116024336',
+      shortcode: '116024336',
+      category: 'illust',
+      taken_at: 1707830000,
+      author_id: '778899',
+      original_author: '寒襟',
+      selected: true,
+      media: [{{ type: 'image', url: 'https://i.pximg.net/ill.png', selected: true }}],
+    }},
+  ],
+}};
+const plan = ctx.MMHExtDownloader.planDownloadTasks(bmManifest, {{ split_folders: true }});
+const rels = plan.mediaTasks.map((t) => t.relPath);
+if (rels[0] !== 'manga/112233_むかきん_2021-11-07_93980169_Comic Vol 1/112233_むかきん_2021-11-07_93980169_p0.png') {{
+  throw new Error('Unexpected manga relPath: ' + rels[0]);
+}}
+if (rels[2] !== 'illustrations/778899_寒襟_2024-02-13_116024336_p0.png') {{
+  throw new Error('Unexpected illust relPath: ' + rels[2]);
+}}
+console.log('EXT_PIXIV_NAMING_OK');
+"""
+            res = subprocess.run([node, "-e", js], capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("EXT_PIXIV_NAMING_OK", res.stdout)
 
 
 if __name__ == "__main__":

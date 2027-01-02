@@ -276,6 +276,66 @@ class TestIgDownloadInvariants(unittest.TestCase):
         self.assertIn("CCC333", s["failed_codes"])
         self.assertIn("url_expired", s["error_tags"])
 
+    def test_ig_saves_author_first_naming_and_legacy_compat(self):
+        base = f"http://127.0.0.1:{self.media_port}"
+        out_dir = self.tmp_dir / "IG" / "test_saved_af"
+        saved_dir = out_dir / "saved" / "Art"
+        saved_dir.mkdir(parents=True)
+        # Pre-existing legacy saved file (UTC_@olduser_OLD111.jpg)
+        (saved_dir / "2024-12-29_23-06-40_UTC_@olduser_OLD111.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 16)
+
+        mf = self.tmp_dir / "ig_saved_af.json"
+        mf.write_text(
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "platform": "instagram",
+                    "username": "test_saved_af",
+                    "posts": [
+                        {
+                            "shortcode": "OLD111",
+                            "taken_at": 1735513600,
+                            "owner_username": "olduser",
+                            "collection_name": "Art",
+                            "sources": ["saved"],
+                            "selected": True,
+                            "media": [{"type": "image", "url": f"{base}/ok1.jpg", "selected": True}],
+                        },
+                        {
+                            "shortcode": "NEW222",
+                            "taken_at": 1735513601,
+                            "owner_username": "carol_ig",
+                            "collection_name": "Art",
+                            "sources": ["saved"],
+                            "selected": True,
+                            "media": [{"type": "image", "url": f"{base}/ok2.jpg", "selected": True}],
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        res = subprocess.run(
+            [sys.executable, str(DOWNLOADER_DIR / "ig_download.py"), str(mf), "--out-dir", str(out_dir), "--split-folders", "--lang", "en"],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        s = parse_hub_summary(res.stdout)
+        self.assertEqual(s["skipped"], 1)  # legacy OLD111 skipped
+        self.assertEqual(s["downloaded"], 1)  # NEW222 written with @carol_ig_ first
+        self.assertEqual(len(list(saved_dir.glob("@carol_ig_2024-12-29_*_UTC_NEW222.jpg"))), 1)
+
+        orig_root = serve.DOWNLOADER_DIR
+        try:
+            serve.DOWNLOADER_DIR = self.tmp_dir
+            scan = serve.scan_local_archive("instagram", "test_saved_af")
+            self.assertIn("OLD111", scan["ids"])
+            self.assertIn("NEW222", scan["ids"])
+            self.assertIn(1735513600, scan["timestamps"])
+            self.assertIn(1735513601, scan["timestamps"])
+        finally:
+            serve.DOWNLOADER_DIR = orig_root
+
 
 class TestServeV3MultiPlatform(unittest.TestCase):
     @classmethod

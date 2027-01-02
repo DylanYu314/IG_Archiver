@@ -32,7 +32,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DOWNLOADER_DIR = REPO_ROOT / "downloader"
 DIST_DIR = REPO_ROOT / "dist"
 SRC_EXT_DIR = REPO_ROOT / "src" / "extension"
-DESKTOP_DIR = REPO_ROOT / "desktop"
 FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures"
 
 sys.path.insert(0, str(DOWNLOADER_DIR))
@@ -89,12 +88,31 @@ class TestM4BuildAndCompliance(unittest.TestCase):
             m = json.loads(manifest_path.read_text(encoding="utf-8"))
 
             self.assertEqual(m["manifest_version"], 3)
-            self.assertEqual(m["name"], "Media Manifest Hub")
+            self.assertEqual(m["default_locale"], "en")
+            self.assertEqual(m["name"], "__MSG_extName__")
+            self.assertEqual(m.get("description"), "__MSG_extDesc__")
 
-            # Strict neutral branding & zero YouTube redline in store-facing metadata
-            meta_blob = f"{m['name']} {m.get('short_name', '')} {m.get('description', '')}".lower()
-            for term in forbidden_brand_terms:
-                self.assertNotIn(term, meta_blob, f"{browser} manifest metadata leaked '{term}'")
+            locales_dir = ext_dir / "_locales"
+            for required_loc in ("en", "zh_CN", "zh_TW", "ja"):
+                msg_path = locales_dir / required_loc / "messages.json"
+                self.assertTrue(msg_path.is_file(), f"Missing {browser} locale {required_loc}")
+                msgs = json.loads(msg_path.read_text(encoding="utf-8"))
+                loc_name = msgs["extName"]["message"]
+                loc_desc = msgs["extDesc"]["message"]
+                self.assertEqual(loc_name, "Media Manifest Hub")
+                self.assertLessEqual(len(loc_name), 45)
+                self.assertTrue(1 <= len(loc_desc) <= 132, f"{browser}/{required_loc} extDesc len={len(loc_desc)}")
+                meta_blob = f"{loc_name} {msgs.get('extShortName', {}).get('message', '')} {loc_desc}".lower()
+                for term in forbidden_brand_terms:
+                    self.assertNotIn(term, meta_blob, f"{browser}/{required_loc} locale metadata leaked '{term}'")
+
+            # Verify Ko-fi & Afdian support links exist in popup & picker
+            popup_html = (ext_dir / "popup.html").read_text(encoding="utf-8")
+            self.assertIn("https://ko-fi.com/dlany", popup_html)
+            self.assertIn("https://afdian.com/a/dlany", popup_html)
+            picker_html = (ext_dir / "picker.html").read_text(encoding="utf-8")
+            self.assertIn("https://ko-fi.com/dlany", picker_html)
+            self.assertIn("https://afdian.com/a/dlany", picker_html)
 
             # Strict minimal host permissions: no <all_urls>, no YouTube
             all_perms = list(m.get("host_permissions", [])) + list(m.get("optional_host_permissions", []))
@@ -1369,36 +1387,6 @@ console.log('M44_PURE_EXTENSION_E2E_OK');
 
 
 class TestM4SidecarAndDesktopConfig(unittest.TestCase):
-    def test_hub_sidecar_downloader_dispatch_dry_run(self):
-        fixture = FIXTURES_DIR / "sample_x_manifest_v3.json"
-        self.assertTrue(fixture.is_file())
-        with tempfile.TemporaryDirectory() as td:
-            out_dir = Path(td) / "x_out"
-            run = subprocess.run(
-                [
-                    sys.executable,
-                    str(DOWNLOADER_DIR / "hub_sidecar.py"),
-                    "--run-downloader",
-                    "x",
-                    str(fixture),
-                    "--dry-run",
-                    "--out-dir",
-                    str(out_dir),
-                ],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(run.returncode, 0, f"Sidecar dispatch failed:\n{run.stdout}\n{run.stderr}")
-            self.assertIn("[Dry Run]", run.stdout)
-
-        # Reject unknown downloader platform cleanly
-        bad = subprocess.run(
-            [sys.executable, str(DOWNLOADER_DIR / "hub_sidecar.py"), "--run-downloader", "youtube", str(fixture)],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(bad.returncode, 2)
-
     def test_python_downloaders_incremental_merge_same_folder(self):
         import ig_download
         import pinterest_download
@@ -1500,22 +1488,7 @@ class TestM4SidecarAndDesktopConfig(unittest.TestCase):
             self.assertIn("FROM_EXT_TO_PY", ext_to_py_tl)
             self.assertIn("PY_FOLLOWUP", ext_to_py_tl)
 
-    def test_tauri_desktop_config_capabilities_and_icons_exist(self):
-        tauri_dir = DESKTOP_DIR / "src-tauri"
-        conf = json.loads((tauri_dir / "tauri.conf.json").read_text(encoding="utf-8"))
-        self.assertEqual(conf["productName"], "Media Manifest Hub")
-        self.assertIn("binaries/media-manifest-hub-sidecar", conf["bundle"]["externalBin"])
-
-        for icon_rel in conf["bundle"]["icon"]:
-            icon_file = tauri_dir / icon_rel
-            self.assertTrue(icon_file.is_file() and icon_file.stat().st_size > 100, f"Missing Tauri icon {icon_rel}")
-
-        cap = json.loads((tauri_dir / "capabilities" / "default.json").read_text(encoding="utf-8"))
-        self.assertIn("http://127.0.0.1:18765/*", cap["remote"]["urls"])
-        self.assertTrue((tauri_dir / "Cargo.toml").is_file())
-        self.assertTrue((tauri_dir / "src" / "main.rs").is_file())
-        self.assertTrue((DESKTOP_DIR / "frontend" / "index.html").is_file())
-        self.assertTrue((DESKTOP_DIR / "build_sidecar.py").is_file())
+    def test_docs_and_ci_workflows_exist(self):
         self.assertTrue((REPO_ROOT / "docs" / "PRIVACY.md").is_file())
         self.assertTrue((REPO_ROOT / "docs" / "BUILD.md").is_file())
         self.assertTrue((REPO_ROOT / "docs" / "STORE_SUBMISSION.md").is_file())
@@ -1642,6 +1615,32 @@ vm.runInContext(fs.readFileSync({json.dumps(str(REPO_ROOT / "src" / "extension" 
   const pinsMd = files.get('ArchiveRoot/Pinterest/nguyetminh0310/pins.md').toString('utf8');
   if (!pinsMd.includes('Chibi / Warm Up') || !pinsMd.includes('./Chibi/Warm%20Up/')) {{
     throw new Error('pins.md missing nested section path: ' + pinsMd);
+  }}
+
+  // Also verify Author-First naming on X Bookmarks/Likes and IG Saves in ext-downloader.js
+  const xPlan = ctx.MMHExtDownloader.planDownloadTasks({{
+    platform: 'x',
+    username: 'bookmarks',
+    posts: [
+      {{ id: '9001', shortcode: '9001', taken_at: 1735513600, owner_username: 'alice_x', original_author: 'alice_x', sources: ['post', 'bookmark', 'media'], collection_name: 'all_bookmarks', media: [{{ type: 'image', url: 'https://pbs.twimg.com/media/a?format=jpg&name=orig', selected: true }}] }},
+      {{ id: '9002', shortcode: '9002', taken_at: 1735513601, owner_username: 'bob_x', original_author: 'bob_x', sources: ['post', 'like', 'media'], media: [{{ type: 'image', url: 'https://pbs.twimg.com/media/b?format=jpg&name=orig', selected: true }}] }},
+    ],
+  }}, {{ split_folders: true }});
+  if (!xPlan.mediaTasks[0].relPath.startsWith('bookmarks/@alice_x_2024-12-29_')) {{
+    throw new Error('Expected X bookmark author-first path, got: ' + xPlan.mediaTasks[0].relPath);
+  }}
+  if (!xPlan.mediaTasks[1].relPath.startsWith('likes/@bob_x_2024-12-29_')) {{
+    throw new Error('Expected X like author-first path, got: ' + xPlan.mediaTasks[1].relPath);
+  }}
+  const igPlan = ctx.MMHExtDownloader.planDownloadTasks({{
+    platform: 'instagram',
+    username: 'my_ig',
+    posts: [
+      {{ shortcode: 'SAVED1', taken_at: 1735513600, owner_username: 'carol_ig', collection_name: 'Art', sources: ['saved'], media: [{{ type: 'image', url: 'https://scontent.cdninstagram.com/a.jpg', selected: true }}] }},
+    ],
+  }}, {{ split_folders: true }});
+  if (!igPlan.mediaTasks[0].relPath.startsWith('saved/Art/@carol_ig_2024-12-29_')) {{
+    throw new Error('Expected IG saved author-first path, got: ' + igPlan.mediaTasks[0].relPath);
   }}
   console.log('EXT_NESTED_OK');
 }})().catch((e) => {{ console.error(e); process.exit(1); }});

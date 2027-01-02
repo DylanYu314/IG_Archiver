@@ -45,7 +45,9 @@
       privacyFoot: '100% 本地运行 · 零统计上报 · 零 Cookie 上传',
       pillStandalone: '浏览器直下 ✓',
       pillPixivDnr: 'Pixiv 原图 ✓',
-      pillOptionalDesktop: '可选桌面端：未启动',
+      pillOptionalDesktop: '本地增强服务：未运行',
+      supportLabel: '支持作者:',
+      afdianText: '⚡ 爱发电',
     },
     en: {
       langBtn: '中文',
@@ -74,7 +76,9 @@
       privacyFoot: '100% local · Zero telemetry · Zero cookies uploaded',
       pillStandalone: 'Browser Downloads ✓',
       pillPixivDnr: 'Pixiv Originals ✓',
-      pillOptionalDesktop: 'Desktop Companion: Optional',
+      pillOptionalDesktop: 'Local Companion: Optional',
+      supportLabel: 'Support:',
+      afdianText: '⚡ Afdian',
     },
   };
 
@@ -104,6 +108,8 @@
     $('tabSectionLabel').textContent = tr.tabSection;
     $('optSectionLabel').textContent = tr.optSection;
     $('privacyFoot').textContent = tr.privacyFoot;
+    if ($('supportLabel')) $('supportLabel').textContent = tr.supportLabel;
+    if ($('afdianLink')) $('afdianLink').textContent = tr.afdianText;
 
     const dot = $('hubDot');
     const envRow = $('envPills');

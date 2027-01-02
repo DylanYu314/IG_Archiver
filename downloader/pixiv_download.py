@@ -185,14 +185,42 @@ def guess_image_ext(url: str) -> str:
     return ".jpg"
 
 
-def existing_file_for_stem(directory: Path, stem: str, exts: tuple[str, ...]) -> Path | None:
+def existing_file_for_stems(directory: Path, stems: list[str], exts: tuple[str, ...]) -> Path | None:
     if not directory.is_dir():
         return None
-    for ext in exts:
-        cand = directory / f"{stem}{ext}"
-        if cand.is_file() and cand.stat().st_size > 0:
-            return cand
+    for st in stems:
+        if not st:
+            continue
+        for ext in exts:
+            cand = directory / f"{st}{ext}"
+            if cand.is_file() and cand.stat().st_size > 0:
+                return cand
     return None
+
+
+def existing_file_for_stem(directory: Path, stem: str, exts: tuple[str, ...]) -> Path | None:
+    return existing_file_for_stems(directory, [stem], exts)
+
+
+def is_bookmarks_manifest(data: dict, username: str) -> bool:
+    return str(data.get("archive_mode") or "").lower() == "bookmarks" or str(username).lower().startswith("bookmarks_")
+
+
+def build_pixiv_work_prefix(post: dict, date_part: str, wid: str, is_bookmarks: bool) -> tuple[str, str]:
+    legacy_prefix = f"{date_part}_{wid}"
+    if not is_bookmarks:
+        return legacy_prefix, legacy_prefix
+    author_id = re.sub(r"\D+", "", str(post.get("author_id") or "").strip())
+    raw_author = str(post.get("original_author") or post.get("owner_username") or "").strip()
+    author_slug = sanitize_folder_name(raw_author, "", 32)
+    parts = []
+    if author_id:
+        parts.append(author_id)
+    if author_slug:
+        parts.append(author_slug)
+    parts.append(date_part)
+    parts.append(wid)
+    return "_".join(parts), legacy_prefix
 
 
 def resolve_work_dir(out_root: Path, post: dict, split_folders: bool, group_by_tag: bool) -> Path:
@@ -218,14 +246,30 @@ def resolve_work_dir(out_root: Path, post: dict, split_folders: bool, group_by_t
     return base / cat_folder
 
 
-def resolve_novel_folder(out_root: Path, post: dict, split_folders: bool, group_by_tag: bool) -> Path:
+def resolve_manga_folder(
+    out_root: Path, post: dict, split_folders: bool, group_by_tag: bool, work_prefix: str
+) -> Path:
+    parent = resolve_work_dir(out_root, post, split_folders, group_by_tag)
+    tslug = sanitize_folder_name(str(post.get("title") or ""), "", 36)
+    folder_name = f"{work_prefix}_{tslug}" if tslug else work_prefix
+    return parent / folder_name
+
+
+def resolve_novel_folder(
+    out_root: Path,
+    post: dict,
+    split_folders: bool,
+    group_by_tag: bool,
+    is_bookmarks: bool = False,
+) -> Path:
     parent = resolve_work_dir(out_root, post, split_folders, group_by_tag)
     if not split_folders:
         parent = out_root / "novels"
     nid = str(post.get("novel_id") or get_work_id(post).replace("novel_", ""))
     dpart = format_date_prefix(post.get("taken_at"))
+    work_prefix, _ = build_pixiv_work_prefix(post, dpart, nid, is_bookmarks)
     tslug = sanitize_folder_name(str(post.get("title") or "novel"), "novel", 44)
-    return parent / f"{dpart}_{nid}_{tslug}"
+    return parent / f"{work_prefix}_{tslug}"
 
 
 def _parse_retry_after(hdr_val: str | None) -> float | None:
@@ -296,8 +340,9 @@ def download_binary(url: str, dest: Path, retries: int = 3) -> tuple[bool, str, 
 def download_image_task(task: dict, force: bool) -> dict:
     dest_dir: Path = task["dest_dir"]
     stem: str = task["stem"]
+    alt_stems: list[str] = list(task.get("alt_stems") or [])
     if not force:
-        existing = existing_file_for_stem(dest_dir, stem, IMAGE_EXTS)
+        existing = existing_file_for_stems(dest_dir, [stem, *alt_stems], IMAGE_EXTS)
         if existing is not None:
             return {"status": "skip", "name": existing.name, "code": task["code"], "error_tag": None}
 
@@ -312,6 +357,7 @@ def download_image_task(task: dict, force: bool) -> dict:
 def process_ugoira_task(task: dict, ugoira_format: str, force: bool, tr: dict) -> dict:
     dest_dir: Path = task["dest_dir"]
     stem: str = task["stem"]
+    alt_stems: list[str] = list(task.get("alt_stems") or [])
     code: str = task["code"]
     frames: list[dict] = task.get("frames") or []
 
@@ -321,7 +367,7 @@ def process_ugoira_task(task: dict, ugoira_format: str, force: bool, tr: dict) -
     target_file = dest_dir / f"{stem}{target_ext}"
 
     if not force:
-        existing = existing_file_for_stem(dest_dir, stem, (target_ext,))
+        existing = existing_file_for_stems(dest_dir, [stem, *alt_stems], (target_ext,))
         if existing is not None:
             return {"status": "skip", "name": existing.name, "code": code, "error_tag": None}
 
@@ -1253,6 +1299,7 @@ def build_tasks(
 ):
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     username = sanitize_username(str(data.get("username") or "pixiv_user"))
+    is_bookmarks = is_bookmarks_manifest(data, username)
     out_root = out_dir if out_dir is not None else (BASE_DIR / "Pixiv" / username)
 
     image_tasks: list[dict] = []
@@ -1280,7 +1327,7 @@ def build_tasks(
         media = post.get("media") or []
 
         if cat == "novel":
-            novel_dir = resolve_novel_folder(out_root, post, split_folders, group_by_tag)
+            novel_dir = resolve_novel_folder(out_root, post, split_folders, group_by_tag, is_bookmarks=is_bookmarks)
             assets_dir = novel_dir / "assets"
             asset_tasks = []
             cover_stem = None
@@ -1311,37 +1358,62 @@ def build_tasks(
             work_records.append({"post": post, "type": "novel", "novel_dir": novel_dir, "files": []})
             continue
 
-        dest_dir = resolve_work_dir(out_root, post, split_folders, group_by_tag)
+        prefix, legacy_prefix = build_pixiv_work_prefix(post, date_part, wid, is_bookmarks)
+        if cat == "manga":
+            dest_dir = resolve_manga_folder(out_root, post, split_folders, group_by_tag, prefix)
+        else:
+            dest_dir = resolve_work_dir(out_root, post, split_folders, group_by_tag)
         picked = [(i, m) for i, m in enumerate(media) if isinstance(m, dict) and m.get("selected") is not False and m.get("url")]
         if not picked:
             continue
 
         if cat == "ugoira":
             _, m0 = picked[0]
-            stem = f"{date_part}_{wid}_ugoira"
+            stem = f"{prefix}_ugoira"
+            alt_stems = [f"{legacy_prefix}_ugoira"] if prefix != legacy_prefix else []
             ugoira_tasks.append({
                 "code": wid,
                 "url": str(m0["url"]),
                 "frames": m0.get("frames") or [],
                 "dest_dir": dest_dir,
                 "stem": stem,
+                "alt_stems": alt_stems,
             })
-            work_records.append({"post": post, "type": "ugoira", "dest_dir": dest_dir, "stems": [stem], "files": []})
+            work_records.append({
+                "post": post,
+                "type": "ugoira",
+                "dest_dir": dest_dir,
+                "stems": [stem],
+                "stem_alts": [[stem, *alt_stems]],
+                "files": [],
+            })
             continue
 
-        # Illust / Manga
+        # Illust / Manga (manga pages grouped inside per-work subfolder)
         total_m = len(media)
         stems = []
+        stem_alts = []
         for idx, m in picked:
-            stem = f"{date_part}_{wid}_p{idx:02d}" if total_m > 1 else f"{date_part}_{wid}"
+            suffix = f"_p{idx:02d}" if (cat == "manga" or total_m > 1) else ""
+            stem = f"{prefix}{suffix}"
+            alts = [f"{legacy_prefix}{suffix}"] if prefix != legacy_prefix else []
             stems.append(stem)
+            stem_alts.append([stem, *alts])
             image_tasks.append({
                 "code": wid,
                 "url": str(m["url"]),
                 "dest_dir": dest_dir,
                 "stem": stem,
+                "alt_stems": alts,
             })
-        work_records.append({"post": post, "type": cat, "dest_dir": dest_dir, "stems": stems, "files": []})
+        work_records.append({
+            "post": post,
+            "type": cat,
+            "dest_dir": dest_dir,
+            "stems": stems,
+            "stem_alts": stem_alts,
+            "files": [],
+        })
 
     return username, out_root, image_tasks, ugoira_tasks, novel_jobs, masked_posts, work_records
 
@@ -1400,10 +1472,18 @@ def main(argv=None) -> int:
     )
 
     if args.dry_run:
-        ip = sum(1 for t in image_tasks if args.force or existing_file_for_stem(t["dest_dir"], t["stem"], IMAGE_EXTS) is None)
+        ip = sum(
+            1
+            for t in image_tasks
+            if args.force or existing_file_for_stems(t["dest_dir"], [t["stem"], *(t.get("alt_stems") or [])], IMAGE_EXTS) is None
+        )
         ie = len(image_tasks) - ip
         eff_ext = f".{args.ugoira_format}" if (args.ugoira_format == "zip" or shutil.which("ffmpeg")) else ".zip"
-        up = sum(1 for t in ugoira_tasks if args.force or existing_file_for_stem(t["dest_dir"], t["stem"], (eff_ext,)) is None)
+        up = sum(
+            1
+            for t in ugoira_tasks
+            if args.force or existing_file_for_stems(t["dest_dir"], [t["stem"], *(t.get("alt_stems") or [])], (eff_ext,)) is None
+        )
         ue = len(ugoira_tasks) - up
         print(tr["dry_run_summary"].format(ip=ip, ie=ie, up=up, ue=ue, np=len(novel_jobs)), flush=True)
         emit_hub_summary(
@@ -1491,8 +1571,9 @@ def main(argv=None) -> int:
             else:
                 exts = UGOIRA_EXTS if rec["type"] == "ugoira" else IMAGE_EXTS
                 files = []
-                for st in rec.get("stems") or []:
-                    f = existing_file_for_stem(rec["dest_dir"], st, exts)
+                cand_lists = rec.get("stem_alts") or [[st] for st in (rec.get("stems") or [])]
+                for cands in cand_lists:
+                    f = existing_file_for_stems(rec["dest_dir"], cands, exts)
                     if f is not None:
                         files.append(f)
                 rec["files"] = files

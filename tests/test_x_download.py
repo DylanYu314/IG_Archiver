@@ -434,6 +434,134 @@ class TestXDownloaderEndToEnd(unittest.TestCase):
         self.assertTrue((art_dir / "article.md").is_file())
         self.assertFalse((art_dir / "index.html").exists())
 
+    def test_cross_folder_overlap_keeps_both_copies_and_marks_summary(self):
+        base = f"http://127.0.0.1:{self.media_port}"
+        out_dir = self.tmp_dir / "cross_overlap"
+
+        def make_mf(fname: str, sources: list[str], folder: str | None = None):
+            post = {
+                "shortcode": "777001",
+                "id": "777001",
+                "taken_at": 1735513600,
+                "owner_username": "alice",
+                "original_author": "alice",
+                "category": "post",
+                "sources": sources,
+                "selected": True,
+                "media": [
+                    {
+                        "type": "image",
+                        "url": f"{base}/media/orig.jpg",
+                        "sizes": {"orig": f"{base}/media/orig.jpg"},
+                        "selected": True,
+                    }
+                ],
+            }
+            if folder:
+                post["collection_name"] = folder
+                post["folder_name"] = folder
+            p = self.tmp_dir / fname
+            p.write_text(json.dumps({"schema_version": 3, "platform": "x", "username": "bookmarks", "posts": [post]}), encoding="utf-8")
+            return p
+
+        m_likes = make_mf("mf_likes.json", ["post", "like", "media"])
+        r1 = subprocess.run(
+            [sys.executable, str(DOWNLOADER_DIR / "x_download.py"), str(m_likes), "--out-dir", str(out_dir), "--split-folders", "--lang", "en"],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        s1 = parse_hub_summary(r1.stdout)
+        self.assertEqual(s1["downloaded"], 1)
+        self.assertEqual(s1["cross_folder_copies"], 0)
+
+        m_bm = make_mf("mf_bm.json", ["post", "bookmark", "media"], "all_bookmarks")
+        r2 = subprocess.run(
+            [sys.executable, str(DOWNLOADER_DIR / "x_download.py"), str(m_bm), "--out-dir", str(out_dir), "--split-folders", "--lang", "en"],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        s2 = parse_hub_summary(r2.stdout)
+        # Keep both copies (does NOT prevent or delete likes/), AND mark cross_folder_copies cleanly
+        self.assertEqual(s2["downloaded"], 1)
+        self.assertEqual(s2["cross_folder_copies"], 1)
+        self.assertIn("[Cross-Folder Overlap]", r2.stdout)
+        self.assertEqual(len(list((out_dir / "likes").glob("*777001*.jpg"))), 1)
+        self.assertEqual(len(list((out_dir / "bookmarks" / "all_bookmarks").glob("*777001*.jpg"))), 1)
+
+    def test_bookmarks_likes_author_first_naming_and_legacy_compat(self):
+        base = f"http://127.0.0.1:{self.media_port}"
+        out_dir = self.tmp_dir / "author_first_x"
+        bm_dir = out_dir / "bookmarks" / "all_bookmarks"
+        bm_dir.mkdir(parents=True)
+        # Pre-existing legacy file (date_UTC_@author_pid.jpg)
+        (bm_dir / "2024-12-29_23-06-40_UTC_@legacy_user_888001.jpg").write_bytes(FAKE_JPEG)
+
+        mf = self.tmp_dir / "mf_af.json"
+        mf.write_text(
+            json.dumps(
+                {
+                    "schema_version": 3,
+                    "platform": "x",
+                    "username": "bookmarks",
+                    "posts": [
+                        {
+                            "shortcode": "888001",
+                            "id": "888001",
+                            "taken_at": 1735513600,
+                            "owner_username": "legacy_user",
+                            "original_author": "legacy_user",
+                            "sources": ["post", "bookmark", "media"],
+                            "collection_name": "all_bookmarks",
+                            "selected": True,
+                            "media": [{"type": "image", "url": f"{base}/media/orig.jpg", "sizes": {"orig": f"{base}/media/orig.jpg"}, "selected": True}],
+                        },
+                        {
+                            "shortcode": "888002",
+                            "id": "888002",
+                            "taken_at": 1735513601,
+                            "owner_username": "alice_art",
+                            "original_author": "alice_art",
+                            "sources": ["post", "bookmark", "media"],
+                            "collection_name": "all_bookmarks",
+                            "selected": True,
+                            "media": [{"type": "image", "url": f"{base}/media/orig.jpg", "sizes": {"orig": f"{base}/media/orig.jpg"}, "selected": True}],
+                        },
+                        {
+                            "shortcode": "888003",
+                            "id": "888003",
+                            "taken_at": 1735513602,
+                            "owner_username": "bob_draw",
+                            "original_author": "bob_draw",
+                            "sources": ["post", "like", "media"],
+                            "selected": True,
+                            "media": [{"type": "image", "url": f"{base}/media/orig.jpg", "sizes": {"orig": f"{base}/media/orig.jpg"}, "selected": True}],
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        r = subprocess.run(
+            [sys.executable, str(DOWNLOADER_DIR / "x_download.py"), str(mf), "--out-dir", str(out_dir), "--split-folders", "--lang", "en"],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = parse_hub_summary(r.stdout)
+        self.assertEqual(s["skipped"], 1)  # legacy 888001 skipped cleanly
+        self.assertEqual(s["downloaded"], 2)  # 888002 & 888003 downloaded with @author first
+        self.assertEqual(len(list(bm_dir.glob("@alice_art_2024-12-29_*_UTC_888002.jpg"))), 1)
+        self.assertEqual(len(list((out_dir / "likes").glob("@bob_draw_2024-12-29_*_UTC_888003.jpg"))), 1)
+
+        orig_root = serve.DOWNLOADER_DIR
+        try:
+            serve.DOWNLOADER_DIR = self.tmp_dir / "serve_x_chk"
+            (serve.DOWNLOADER_DIR / "X").mkdir(parents=True)
+            shutil.copytree(out_dir, serve.DOWNLOADER_DIR / "X" / "bookmarks")
+            found = serve.scan_local_archive_ids("x", "bookmarks")
+            self.assertTrue({"888001", "888002", "888003"}.issubset(found), found)
+        finally:
+            serve.DOWNLOADER_DIR = orig_root
+
     def test_serve_v3_routes_x_download_end_to_end(self):
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), serve.build_handler(0))
         port = httpd.server_address[1]

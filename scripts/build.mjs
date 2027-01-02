@@ -127,11 +127,11 @@ function buildManifestJson(browser) {
 
   const manifest = {
     manifest_version: 3,
-    name: 'Media Manifest Hub',
-    short_name: 'Manifest Hub',
+    name: '__MSG_extName__',
+    short_name: '__MSG_extShortName__',
+    default_locale: 'en',
     version: EXTENSION_VERSION,
-    description:
-      'Local-first media manifest capture bridge for your local Media Manifest Hub desktop/web workspace. 100% local, zero external servers.',
+    description: '__MSG_extDesc__',
     icons: {
       16: 'icons/icon-16.png',
       32: 'icons/icon-32.png',
