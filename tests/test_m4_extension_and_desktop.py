@@ -1489,9 +1489,10 @@ class TestM4SidecarAndDesktopConfig(unittest.TestCase):
             self.assertIn("PY_FOLLOWUP", ext_to_py_tl)
 
     def test_docs_and_ci_workflows_exist(self):
+        self.assertTrue((REPO_ROOT / "README.md").is_file())
+        self.assertTrue((REPO_ROOT / "README_zh.md").is_file())
         self.assertTrue((REPO_ROOT / "docs" / "PRIVACY.md").is_file())
         self.assertTrue((REPO_ROOT / "docs" / "BUILD.md").is_file())
-        self.assertTrue((REPO_ROOT / "docs" / "STORE_SUBMISSION.md").is_file())
         self.assertTrue((REPO_ROOT / ".github" / "workflows" / "ci.yml").is_file())
         self.assertTrue((REPO_ROOT / ".github" / "workflows" / "release.yml").is_file())
 
