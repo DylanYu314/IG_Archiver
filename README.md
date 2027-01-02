@@ -55,7 +55,7 @@
 | **Zero backend / No Python install** | ✅ Yes | ❌ Requires Python 3.9+ |
 | **Pick target download folder** | ✅ File System Access API / Browser Downloads | ✅ Saved directly to workspace disk |
 | **X High-Bitrate Video (`yt-dlp`)** | Direct MP4 stream fallback | ✅ Full HLS/1080p merge |
-| **Pixiv Ugoira → MP4 (`ffmpeg`)** | ZIP / Frames fallback | ✅ Lossless-quality MP4 synthesis |
+| **Pixiv Ugoira → MP4** | ✅ Built-in WebCodecs MP4 / GIF *(ZIP only as fallback)* | ✅ Lossless-quality MP4 synthesis (`ffmpeg`) |
 | **Incremental skip on disk** | ✅ Tracked per folder / IndexedDB | ✅ Full real-time disk scan (`mmh_archive_index.json`) |
 
 > **Best of both worlds:** If you install the MV3 Extension **and** run `start.bat` / `start.sh`, the extension automatically switches to **Local Hub Companion Mode**, unlocking `yt-dlp` and `ffmpeg` transparently.

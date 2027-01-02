@@ -55,7 +55,7 @@
 | **免配 Python 环境** | ✅ 浏览器安装即用 | ❌ 需本地 Python 3.9+ |
 | **自选保存目录** | ✅ 支持浏览器目录授权 / 默认下载目录 | ✅ 直接写入硬盘目录 |
 | **X 高码率 HLS 视频 (`yt-dlp`)** | 使用网页直链 MP4 | ✅ 调用 `yt-dlp` 合并最高画质 |
-| **Pixiv 动图 Ugoira → MP4 (`ffmpeg`)** | 降级保存帧打包文件 | ✅ 自动无损合成 MP4 视频 |
+| **Pixiv 动图 Ugoira → MP4** | ✅ 浏览器内置 WebCodecs 直转 MP4 / GIF *（异常才降级帧包）* | ✅ 调用 `ffmpeg` 无损封装 MP4 |
 | **本地增量去重** | ✅ 基于目录扫描与 IndexedDB 记录 | ✅ 全盘实时索引比对 (`mmh_archive_index.json`) |
 
 > **无缝双模联动**：如果同时安装了浏览器扩展并在后台启动了 `start.bat` / `start.sh`，扩展会自动切换为 **「本地总控台增强模式」**，透明解锁 `yt-dlp` 与 `ffmpeg` 全功能！
